@@ -861,7 +861,7 @@ class ListBoxList(RectBox):
         favorites = set()
         # not starred: a faint outline
         outline = None
-        # a show's episodes have no star: not the user's own songs (is_own_track)
+        # a show's episodes have no star
         if self.parent.innerList[listIdx].title not in (radio.RADIO_TITLE, podcast.PODCAST_TITLE)\
                 and podcast.is_inside_show(self.parent.innerList[listIdx]) is False:
             bg = wx.Colour(self.parent.st.LIST_BG_COLOR)
@@ -1666,7 +1666,7 @@ class ListBoxList(RectBox):
                  'open_websearch_3')
 
     def AreSelectedOwnTracks(self):
-        # only the user's own songs are edited (is_own_track)
+        # only the user's own songs
         listbox = self.parent
         paths = [listbox.GetItemValueByColumnKey(v, 'path') for v in listbox.GetSelectedItems()]
         if paths and all(is_own_track(v) for v in paths):
@@ -2357,10 +2357,7 @@ class SearchComboFilter(NativeComboBox):
 # the playlist filter's columns, and a station's or a podcast's
 FILTER_COLUMNS = ('Filename', 'Album', 'Artist', 'Title', 'Genre', 'Key', 'Tempo', 'Type', 'Path')
 NAME_COLUMNS = (('Name', 'filename'), ('Tags', 'genre'))
-# what the search field is for each kind of list shown (ListBoxSearch.GetKind):
-# field: 'filter' filters the rows shown, 'directory' searches a directory into its tab
-# columns: the filter's chooser; hints: (full, short); chooser: its width;
-# star, scopes: the starred and THIS LIST / LIBRARY keys; more: next page at the end
+# the search field for each kind of list (ListBoxSearch.GetKind)
 SEARCH_KINDS = {
     'playlist': dict(field='filter', columns='columns', chooser=96, star=True, scopes=True,
                      hints=('Filter this playlist', 'Filter')),
@@ -2446,7 +2443,7 @@ class ListBoxSearch(RectBox):
     MORE_ROWS = 20
 
     def GetKind(self):
-        '''the kind of the list shown, a key of SEARCH_KINDS'''
+        # a key of SEARCH_KINDS
         listbox = self.parent.ListBox
         inner = listbox.innerList[listbox.selectedList]
         if podcast.is_inside_show(inner):
@@ -2472,10 +2469,7 @@ class ListBoxSearch(RectBox):
         return self.kind == 'playlist' and self.scope == 'library'
 
     def HandlePlaceChange(self):
-        '''another list shown: the field set for its kind; True when it changed.
-        The one rule: another list starts with the search empty. Its exceptions: the library's
-        search goes on between playlists (its results are the Search tab), and a directory
-        showing a name's results has that name in the field (Enter)'''
+        # another list shown: its search starts empty; True when changed
         kind, place = self.GetKind(), self.GetPlace()
         if place == self.place and kind == self.kind:
             return False
@@ -2487,7 +2481,7 @@ class ListBoxSearch(RectBox):
         return True
 
     def Enter(self, kind, moved):
-        '''the field, its hint and its chooser for a kind of list; emptied when moved'''
+        # field, hint and chooser for a kind of list
         last, self.kind = self.kind, kind
         spec = SEARCH_KINDS[kind]
         if last is not None and SEARCH_KINDS[last].get('columns') == 'columns':
@@ -2535,17 +2529,17 @@ class ListBoxSearch(RectBox):
         self.parent.ListBox.SetFilterOffAll()
 
     def EnterDirectory(self, spec):
-        # the chosen category's list, or the name searched when the tab shows its results
+        # the chosen category, or the name searched
         directory = self.directory = spec['directory']
         combo, text = self.SearchComboFilter, self.SearchText
         self.SetHints(*spec['hints'])
         listbox = self.parent.ListBox
         shown = getattr(listbox.innerList[listbox.selectedList], 'browseLabel', None)
-        named = shown[len(self.NAME_LABEL):] if shown and shown.startswith(self.NAME_LABEL)\
-            else None
+        named = (shown[len(self.NAME_LABEL):] or None)\
+            if shown and shown.startswith(self.NAME_LABEL) else None
         if shown and named is None:
             self.categories[directory] = shown
-        if named:
+        if named is not None:
             text.ChangeValue(named)
             text.SetInsertionPointEnd()
             self.searched = named
@@ -2574,17 +2568,17 @@ class ListBoxSearch(RectBox):
             if len(text.GetValue().strip()) == 0:
                 self.ShowCategory()
         threading.Thread(target=run, daemon=True).start()
-        if not named:
+        if named is None:
             self.ShowCategory()
 
     def Choose(self, label):
-        '''a chooser's choice: a directory's category read, or the filter's column'''
+        # a directory's category, or the filter's column
         self.SearchComboFilter.SetStringSelection(label)
         self.reInitBuffer = True
         text = self.SearchText.GetValue()
         if self.IsDirectory():
             found = [v for v in self.browse_choices if v[0] == label]
-            if not found:
+            if len(found) == 0:
                 return
             label, query = found[0]
             # the category replaces a name searched
@@ -2603,7 +2597,7 @@ class ListBoxSearch(RectBox):
             self.parent.ListBox.FilterItemsAll(self.query_columnKey, text)
 
     def ShowCategory(self):
-        '''the field empty in a directory: its chosen category's list, read when not shown'''
+        # the field empty in a directory: its chosen category
         self.searched = None
         if self.IsDirectory() is False:
             return
@@ -2637,7 +2631,7 @@ class ListBoxSearch(RectBox):
             self.SearchLibrary()
 
     def OnSearchTyped(self, event):
-        # a directory or the library searched once typing pauses; a filter follows typing
+        # searched once typing pauses; a filter follows typing
         event.Skip()
         if self.live_search is not None:
             self.live_search.Stop()
@@ -3034,7 +3028,7 @@ class ListBoxSearch(RectBox):
                 stores.Bind(wx.EVT_MENU, lambda e, code=code: self.SetPodcastCountry(code), item)
             menu.AppendSeparator()
             menu.AppendSubMenu(stores, 'Store country')
-            # downloaded episodes kept under this size, the least recently played removed
+            # downloads kept under this size
             limits = wx.Menu()
             for value in podcast.LIMITS_GB:
                 item = limits.AppendCheckItem(wx.ID_ANY, f'{value} GB')
@@ -3595,7 +3589,7 @@ class ListBoxPopupItem(wx.Menu, OpenWebLinkHandler):
         selected = listbox.GetSelectedItems()
         stations = bool(selected) and all(
             audio.is_stream_path(rows[i][pathIdx]) for i in selected if i < len(rows))
-        # the user's own songs: starred, edited, analyzed; not stations nor podcast episodes
+        # the user's own songs
         tracks = bool(selected) and all(
             is_own_track(rows[i][pathIdx]) for i in selected if i < len(rows))
 

@@ -360,8 +360,7 @@ def is_podcast_file(path):
 
 
 def is_own_track(path):
-    '''a song file of the user's: analyzed, edited, starred and in the library; not a
-    station's stream nor a downloaded podcast episode (a cache file, removed past its limit)'''
+    # not a station's stream nor a podcast episode (a cache file)
     return isinstance(path, str) and path != '' and audio.is_stream_path(path) is False\
         and is_podcast_file(path) is False
 

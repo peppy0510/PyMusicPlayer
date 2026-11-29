@@ -61,9 +61,8 @@ PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 
 
 def read_image(data):
-    '''a picture's bytes as a wx.Image, None when unreadable; a PNG written again without
-    its metadata, and libpng's warnings kept out of message boxes (a duplicate eXIf did)'''
-    if not data:
+    # PNG written again without its metadata: libpng warns in a box
+    if data is None or len(data) == 0:
         return None
     if data[:8] == PNG_SIGNATURE:
         try:

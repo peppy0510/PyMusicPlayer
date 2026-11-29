@@ -862,7 +862,7 @@ class PlayBoxTitle(RectBox):
             listbox.draw_star_outlines(dc, [(cx + 0.5, cy + 0.5)], r, outline)
 
     def CanStar(self):
-        # a station in the radio's favorites, the user's own song in the favorite tracks
+        # stations and the user's own songs
         return self.parent.IsLiveStream() or is_own_track(self.parent.cue.path)
 
     def IsStarred(self):
@@ -1275,7 +1275,7 @@ class PlayBoxInfo(RectBox):
         remain = f'-{int(left / 60):02d}:{int(left % 60):02d}.{int(left % 1 * 100):02d}'
         segments = [f'{tempo:05.1f}', key, position, duration, remain]
         if self.parent.IsStreamTrack():
-            # from an address: no tempo, no key; a station's LIVE, an episode's length
+            # a station LIVE, an episode its length
             if self.parent.IsLiveStream():
                 segments = ['', '', position, 'LIVE']
             else:

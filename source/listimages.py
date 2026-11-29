@@ -124,7 +124,8 @@ class ListImages():
         return self.MakeCover(mdx, path, width, height, ground, square)
 
     def MakeWave(self, mdx, width, height, ground):
-        resp = mfeats.getby_key_value('mdx', mdx)
+        # an episode's waveform alone, else an analysis's
+        resp = mfeats.getby_key_value('mdx', mdx) or mfeats.getby_mdx_wave(mdx)
         if resp is None or audio.is_waveform_3band(resp.waveform) is False:
             return None
         return audio.paint_waveform_3band(resp.waveform, width, height, ground=ground)
@@ -144,7 +145,7 @@ class ListImages():
         return picture.copy()
 
     def GetThumbnailPath(self, mdx):
-        # '-a': kept with its transparency; the older ones made without are left behind
+        # '-a': kept with transparency
         return os.path.join(self.folder, f'{mdx}-a.png')
 
     def MakeCover(self, mdx, path, width, height, ground, square=False):
@@ -155,7 +156,7 @@ class ListImages():
                 return False
             picture = get_opaque_or_alpha(Image.open(thumbnail))
         else:
-            # the one made before transparency was kept: not read again
+            # the older one, without transparency
             older = os.path.join(self.folder, f'{mdx}.png')
             if os.path.isfile(older):
                 try:
@@ -167,7 +168,7 @@ class ListImages():
                 data = radio.fetch_picture(path)
             else:
                 data = None
-                # a downloaded podcast episode: its feed's picture, as the player shows
+                # a downloaded episode: its feed's picture
                 if is_podcast_file(path):
                     import podcast
                     url = podcast.get_url_of_file(path)
@@ -190,7 +191,7 @@ class ListImages():
         size = tuple(max(1, int(round(v * scale))) for v in picture.size)
         picture = picture.resize(size, Image.LANCZOS)
         canvas = Image.new('RGB', (width, height), tuple(int(v) for v in ground))
-        # a transparent picture (a station's logo) over the row's ground, as the player shows it
+        # transparent pictures over the row's ground
         canvas.paste(picture, ((width - size[0]) // 2, (height - size[1]) // 2),
                      picture if picture.mode == 'RGBA' else None)
         return numpy.asarray(canvas, dtype=numpy.uint8)

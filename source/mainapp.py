@@ -486,7 +486,7 @@ class MainFrame(wx.Frame, MacroBoxMenuBar, MacroBoxPreference, KeymapPreset):
         radio.ensure_station_columns(self.MainPanel.ListBox, rebuild=True)
         podcast.drop_old_tabs(self.MainPanel.ListBox)
         podcast.repair_tabs(self.MainPanel.ListBox)
-        # downloads over the limit after it was lowered, once started
+        # downloads over the limit
         wx.CallLater(PRUNE_AFTER_MS, podcast.prune, self.MainPanel)
         # make room for rack modules open at close
         wx.CallAfter(self.FitRackRoom)

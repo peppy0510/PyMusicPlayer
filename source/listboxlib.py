@@ -1492,7 +1492,7 @@ class ListControl():
         if selectedList is None:
             selectedList = self.selectedList
         inner = self.innerList[selectedList]
-        # sorted by a column with nothing to sort by (kept from before): not sorted
+        # nothing to sort by: not sorted
         idx = inner.lastSortedColumn[0]
         if idx is not None and (idx >= len(inner.columns)
                                 or inner.columns[idx].key in UNSORTABLE_COLUMNS):

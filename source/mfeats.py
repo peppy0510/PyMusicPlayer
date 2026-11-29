@@ -591,6 +591,58 @@ def get_live_waveform_columns(mono, fs):
     return numpy.uint8(numpy.round(255 * columns))
 
 
+def get_file_waveform(path):
+    # (waveform, duration, channel) alone, columns as mfeats_single makes them
+    init_bass_decode()
+    channel = get_channel(path)
+    hstream = pybass.BASS_StreamCreateFile(
+        False, path, 0, 0, pybass.BASS_STREAM_DECODE | pybass.BASS_UNICODE)
+    if hstream == 0:
+        return None
+    fs = ctypes.c_float()
+    pybass.BASS_ChannelGetAttribute(hstream, pybass.BASS_ATTRIB_FREQ, ctypes.byref(fs))
+    fs = int(fs.value)
+    duration = pybass.BASS_ChannelBytes2Seconds(
+        hstream, pybass.BASS_ChannelGetLength(hstream, pybass.BASS_POS_BYTE))
+    size = max(int(fs * WAVEFORM_COLUMN_SECONDS), 1)
+    band_length = max(int(fs * WAVEFORM_BAND_SECONDS), 2)
+    window = numpy.hanning(band_length)
+    freqs = numpy.fft.rfftfreq(band_length, 1.0 / fs)
+    masks = (freqs < WAVEFORM_LOW_TOP,
+             (freqs >= WAVEFORM_LOW_TOP) & (freqs < WAVEFORM_HIGH_BOTTOM),
+             (freqs >= WAVEFORM_HIGH_BOTTOM) & (freqs < WAVEFORM_HIGH_TOP))
+    # whole columns and band blocks in every read
+    frames = size * band_length
+    frame_raw = numpy.zeros(frames * channel, dtype=ctypes.c_short)
+    columns = []
+    while True:
+        got = pybass.BASS_ChannelGetData(
+            hstream, frame_raw.ctypes.data_as(ctypes.POINTER(ctypes.c_short)), len(frame_raw) * 2)
+        if got <= 0 or got == 0xFFFFFFFF:
+            break
+        mono = frame_raw[:got // 2 // channel * channel].reshape(-1, channel).mean(axis=1) / 32768.0
+        count = len(mono) // size
+        if count == 0:
+            break
+        subs = numpy.abs(mono[:count * size]).reshape(count, size)
+        blocks = max(len(mono) // band_length, 1)
+        padded = numpy.zeros(blocks * band_length)
+        padded[:min(len(mono), len(padded))] = mono[:len(padded)]
+        power = numpy.abs(numpy.fft.rfft(padded.reshape(blocks, band_length) * window, axis=1)) ** 2
+        shares = numpy.sqrt(numpy.column_stack([power[:, v].sum(axis=1) for v in masks]))
+        shares = shares / numpy.maximum(shares.sum(axis=1, keepdims=True), 1e-12)
+        # each column from the block its middle falls in
+        middle = (numpy.arange(count) * size + size // 2) // band_length
+        columns.append(numpy.column_stack([
+            numpy.sqrt(numpy.clip(subs.max(axis=1), 0, 1)),
+            numpy.sqrt(numpy.clip(subs.mean(axis=1), 0, 1)),
+            shares[numpy.minimum(middle, blocks - 1)]]))
+    pybass.BASS_StreamFree(hstream)
+    if len(columns) == 0:
+        return None
+    return numpy.uint8(numpy.round(255 * numpy.concatenate(columns))), duration, channel
+
+
 def note_to_chroma_by_sum(notes):
     return [sum(notes[i::12]) for i in range(12)]
 

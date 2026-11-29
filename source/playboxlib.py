@@ -32,6 +32,7 @@ from macroboxlib import ListBoxColumn
 from macroboxlib import MakeMusicFileItem
 from macroboxlib import SUPPORTED_AUDIO_TYPE
 from macroboxlib import SetPreference
+from macroboxlib import is_own_track
 from macroboxlib import is_podcast_file
 # from pybass import bass as pybass
 import pybass
@@ -788,7 +789,7 @@ class PlayBoxControl():
             self.cue.position = self.GetResumeTime()
 
         if self.IsStreamTrack():
-            # station: only a failed opening to handle; an episode: its length and end
+            # a station: a failed opening; an episode: its length and end
             if self.AudioControl.failed:
                 self.HandleStreamFailure()
             elif self.IsLiveStream() is False:
@@ -969,7 +970,7 @@ class PlayBoxControl():
             self.pending.dbresp_lap = time.time()
             resp = mfeats.getby_key_value('mdx', self.cue.mdx)
         if resp is None:
-            self.SetEarlyAnalysis(highlight=True)
+            self.SetEarlyAnalysis(highlight=is_own_track(self.cue.path))
             return
         if resp.error == 1:
             # not analyzable
@@ -1487,6 +1488,10 @@ class PlayBoxControl():
     def AddMFEATSTask(self, path=None, urgent=True):
         if path is None:
             path = self.cue.path
+        # an episode: its waveform alone
+        if is_podcast_file(path):
+            podcast.make_waveform(path)
+            return
         self.parent.MFEATS.AddMFEATSTask(path, urgent=urgent)
 
     def GotoTrackOffsetTime(self):
@@ -2057,8 +2062,7 @@ class PlayBoxControl():
             or pybass.BASS_ChannelIsActive(self.cue.hStream) == pybass.BASS_ACTIVE_STALLED
 
     def IsStreamTrack(self):
-        # played from an address: a station or an episode not downloaded yet; no analysis,
-        # no tempo change (the buffer would drain)
+        # a station or an episode not downloaded: no analysis, no tempo
         return audio.is_stream_path(self.cue.path)
 
     def IsLiveStream(self):
@@ -2089,7 +2093,7 @@ class PlayBoxControl():
         return position
 
     def SetPositionTime(self, position):
-        # an episode streamed: anywhere, but as far as it has come from a server without ranges
+        # a server without ranges: only as far as it has come
         if self.IsStreamTrack() and self.IsLiveStream() is False:
             duration = self.GetDurationTime() or 0.0
             if duration > 0 and podcast.is_seekable_to(self.cue.path, position / duration) is False:
@@ -2308,7 +2312,7 @@ class PlayBoxControl():
         return self.parent.ListBox.innerList[listIdx].items[itemIdx][keys.index('order')]
 
     def GetCueItemAround(self, direction):
-        '''(listIdx, itemIdx) of the row before or after the playing one, None at an end'''
+        # (listIdx, itemIdx) before or after the playing row, None at an end
         if self.cue.path is None:
             return None
         listItemIdx = self.GetPlayingListItemIdx()

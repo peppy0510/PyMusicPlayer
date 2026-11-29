@@ -932,8 +932,7 @@ class ListBoxTabList(RectBox):
                           library.SIMILAR_TITLE)
         rects = [None] * len(titles)
         headers, normal = [], []
-        # every section's header laid out alike; PLAYLISTS' sits just above the top, under
-        # the sticky header that shows the section scrolled into (ListBoxTabHeader)
+        # every header alike; PLAYLISTS' just above the top, under the sticky one
         y = vpy - self.HEADER_HEIGHT
         headers.append((y, 'Playlists', 'playlists'))
         y += self.HEADER_HEIGHT
@@ -1486,7 +1485,7 @@ class ListBoxTabList(RectBox):
             again = row.index is not None and listbox.selectedList == row.index
             index = radio.open_tab(listbox, row.title)
             listbox.SetSelectedList(index)
-            # chosen again: back to the category; from another tab the search box sets it
+            # chosen again: back to the category
             if again and row.title == radio.BROWSE_TITLE:
                 mainpanel.ListSearch.BackToCategory()
         elif row.title == podcast.PODCAST_TITLE:

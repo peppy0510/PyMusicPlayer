@@ -64,7 +64,7 @@ ERRORS = {2: 'the station did not answer the address', 10: 'HTTPS is not availab
           44: 'a codec BASS does not have', -1: 'an unknown error'}
 
 
-# broadcasters whose stream addresses expire: a fresh one from their web player's service
+# signed addresses expire: a fresh one from the broadcaster
 KBS_LIVE = 'https://cfpwwwapi.kbs.co.kr/api/v1/landing/live/channel_code/{code}'
 KBS_CHANNELS = {'1radio': '21', '2radio': '22', '3radio': '23', '1fm': '24', '2fm': '25',
                 'hanminjokradio': '26'}
@@ -80,7 +80,7 @@ def read_text(url):
 
 
 def resolve_stream(url):
-    '''a fresh signed address for a KBS, SBS or MBC station; None for any other'''
+    # KBS, SBS, MBC: a fresh signed address; None for any other
     parsed = urllib.parse.urlparse(url)
     host = parsed.netloc.lower().split(':')[0]
     parts = [v for v in parsed.path.split('/') if v]
@@ -308,7 +308,7 @@ def get_picture(url):
     return PICTURES[url]
 
 
-# pictures kept no larger than this side: a podcast's 3000 px artwork read fast for its rows
+# cached pictures no larger than this
 PICTURE_SIDE = 600
 # a cached picture over this size is made smaller once, when read
 PICTURE_KEPT_BYTES = 256 * 1024
@@ -317,8 +317,7 @@ PICTURE_LOCKS = {}
 
 
 def shrink_picture(data):
-    '''the picture no larger than PICTURE_SIDE, as PNG with its transparency, else JPEG;
-    the bytes as they were when smaller or unreadable'''
+    # no larger than PICTURE_SIDE: PNG with transparency, else JPEG
     from PIL import Image
     try:
         picture = Image.open(io.BytesIO(data))
@@ -500,7 +499,6 @@ LOADING_SHOWN = 0.15
 
 
 def is_browsing(inner):
-    '''the Browse tab with its directory query on the way'''
     return inner.title == BROWSE_TITLE and BROWSING is not None\
         and time.time() - BROWSING_SINCE >= LOADING_SHOWN
 
@@ -540,7 +538,7 @@ EXTENDING = None
 
 
 def browse_more(mainpanel):
-    '''the next page of the Browse tab's query, added under its rows'''
+    # added under its rows
     global EXTENDING
     listbox = mainpanel.ListBox
     inner = listbox.innerList[listbox.selectedList]
@@ -568,7 +566,7 @@ def extended(mainpanel, label, offset, stations, error):
     listbox = mainpanel.ListBox
     found = [v for v in listbox.innerList if v.title == BROWSE_TITLE]
     # another query shown meanwhile
-    if not found or getattr(found[0], 'browseLabel', None) != label\
+    if len(found) == 0 or getattr(found[0], 'browseLabel', None) != label\
             or len(found[0].items) != offset:
         return
     inner = found[0]
@@ -711,8 +709,8 @@ COUNTRY_NAMES = {}
 
 
 def get_country_name(code):
-    '''a country's short name in the Windows language ('Korea'), None when unknown'''
-    if not code:
+    # short name in the Windows language, None when unknown
+    if code is None or code == '':
         return None
     if code not in COUNTRY_NAMES:
         name = None
@@ -741,7 +739,7 @@ def get_initial(name):
     name = name.strip()
     if name.lower().startswith('the '):
         name = name[4:].strip()
-    if not name:
+    if name == '':
         return '#'
     first = name[0]
     if '\uac00' <= first <= '\ud7a3':
@@ -752,7 +750,7 @@ def get_initial(name):
 
 
 def get_menu_groups(labels, prefix):
-    '''(top, [(title, labels)]) of the labels under a prefix, for submenus'''
+    # (top, [(title, labels)]) for submenus
     found = [v for v in labels if v.startswith(prefix)]
     top = found[:MENU_TOP]
     groups = {}

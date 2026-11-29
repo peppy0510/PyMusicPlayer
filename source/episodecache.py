@@ -17,8 +17,7 @@ import time
 import urllib.request
 
 
-# a podcast episode downloaded once into its file and played from it as it comes in:
-# HTTP ranges fetch first what the play needs, so it can be sought anywhere, the gaps after
+# an episode downloaded once and played from its file as it comes in
 CHUNK = 256 * 1024
 # a read waits this long for its bytes, then the stream ends
 READ_WAIT = 60.0
@@ -31,7 +30,7 @@ TIMEOUT = 20
 
 class EpisodeFile():
 
-    '''one episode's download into its file, chunk by chunk, the wanted ones first'''
+    # one episode's download, the wanted chunks first
 
     def __init__(self, url, path, on_progress=None, on_done=None):
         self.url, self.path = url, path
@@ -62,17 +61,17 @@ class EpisodeFile():
     def GetProgress(self):
         # the share downloaded, 0 to 1
         with self.cond:
-            if not self.chunks:
+            if self.chunks is None or len(self.chunks) == 0:
                 return 0.0
             return sum(self.chunks) / len(self.chunks)
 
     def GetContiguous(self):
         # bytes in order from the start
         with self.cond:
-            if not self.chunks:
+            if self.chunks is None or len(self.chunks) == 0:
                 return 0
             for index, have in enumerate(self.chunks):
-                if not have:
+                if have == 0:
                     return index * CHUNK
             return self.size
 
@@ -105,7 +104,7 @@ class EpisodeFile():
             self.ranges = False
             length = resp.headers.get('Content-Length')
             size = int(length) if length and length.isdigit() else None
-        if not size:
+        if size is None or size == 0:
             resp.close()
             raise ValueError('the episode tells no length')
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
@@ -141,12 +140,12 @@ class EpisodeFile():
             count = len(self.chunks)
             for step in range(count):
                 index = (self.want + step) % count
-                if not self.chunks[index]:
+                if self.chunks[index] == 0:
                     return index
             return None
 
     def Take(self, resp, index, file, skip_known=False):
-        '''chunks read from a response from index on, till a wanted chunk is elsewhere'''
+        # till a wanted chunk is elsewhere
         told = 0.0
         try:
             while index < len(self.chunks) and self.stopped is False:
@@ -154,7 +153,7 @@ class EpisodeFile():
                 need = min(CHUNK, self.size - index * CHUNK)
                 while len(data) < need:
                     part = resp.read(need - len(data))
-                    if not part:
+                    if len(part) == 0:
                         break
                     data += part
                 if len(data) < need:
@@ -163,7 +162,7 @@ class EpisodeFile():
                     return
                 with self.cond:
                     known = self.chunks[index]
-                if not (skip_known and known):
+                if skip_known is False or known == 0:
                     file.seek(index * CHUNK)
                     file.write(data)
                     file.flush()
@@ -176,8 +175,8 @@ class EpisodeFile():
                     self.on_progress(self)
                 # the play sought elsewhere: that part asked for now
                 with self.cond:
-                    jumped = self.ranges and not self.chunks[self.want]\
-                        and not index <= self.want <= index + 1
+                    jumped = self.ranges and self.chunks[self.want] == 0\
+                        and (self.want < index or self.want > index + 1)
                 if jumped:
                     return
         finally:
@@ -195,21 +194,20 @@ class EpisodeFile():
             return self.error is None
 
     def ReadAt(self, file, offset, length):
-        '''bytes at offset, waiting for them to come in; b'' at the end or given up'''
+        # waits for the bytes; b'' at the end or given up
         if offset >= self.size:
             return b''
         index = offset // CHUNK
         end = time.time() + READ_WAIT
         with self.cond:
-            # in order only (no ranges): far ahead is not there before the whole is, so not
-            # waited for; BASS looking at the end for a tag goes on without one
-            if not self.ranges and not self.chunks[index]\
+            # no ranges: far ahead comes last, not waited for (BASS reads the end for a tag)
+            if self.ranges is False and self.chunks[index] == 0\
                     and index > self.GetContiguous() // CHUNK + ORDER_AHEAD:
                 return b''
-            if not self.chunks[index]:
+            if self.chunks[index] == 0:
                 self.want = index
                 self.cond.notify_all()
-            while not self.chunks[index]:
+            while self.chunks[index] == 0:
                 left = end - time.time()
                 if left <= 0 or self.error is not None or self.stopped:
                     return b''
@@ -235,7 +233,7 @@ STREAMS = {}
 
 
 def get(url, path, on_progress=None, on_done=None):
-    '''the episode's download, started once'''
+    # started once
     episode = FILES.get(url)
     if episode is None or episode.error is not None or episode.stopped:
         episode = FILES[url] = EpisodeFile(url, path, on_progress, on_done)
@@ -251,7 +249,7 @@ def forget(url):
 
 class StreamReader():
 
-    '''BASS reads the episode's file through these, waiting for bytes not in yet'''
+    # BASS reads the file through these, waiting for missing bytes
 
     def __init__(self, episode):
         self.episode = episode
@@ -288,12 +286,11 @@ class StreamReader():
 
 
 def create_user_stream(episode, flags):
-    # unbuffered: BASS reads and seeks through the reader, beyond what has come in too
-    # (buffered, it seeks only in what it has read); a read waits on BASS's own thread
+    # unbuffered: BASS seeks through it beyond what has come in (buffered does not)
     reader = StreamReader(episode)
     handle = pybass.BASS_StreamCreateFileUser(pybass.STREAMFILE_NOBUFFER, flags,
                                               ctypes.byref(reader.procs), None)
-    if not handle:
+    if handle == 0:
         reader.Close(None)
         return 0
     STREAMS[handle] = reader
@@ -301,8 +298,7 @@ def create_user_stream(episode, flags):
 
 
 def open_stream(episode, decode=False):
-    '''(handle, error) of a stream playing the episode's file as it comes in; blocks till
-    its length is known, called on the audio thread'''
+    # (handle, error); blocks till the length is known
     if episode.WaitOpen() is False:
         return 0, -1
     # through bass_fx tempo for key changes, as a station (radio.open_stream)

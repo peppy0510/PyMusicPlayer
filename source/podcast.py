@@ -12,9 +12,11 @@ import email.utils
 import episodecache
 import hashlib
 import json
+import mfeats
 import os
 import radio
 import re
+import sqlite3
 import threading
 import time
 import urllib.error
@@ -30,8 +32,7 @@ from macroboxlib import is_podcast_file
 from utilities import get_user_docapp_path
 
 
-# podcasts from the Apple Podcasts directory (no key), episodes from each show's RSS feed,
-# played from a downloaded file
+# podcasts from Apple's directory, episodes from their RSS feeds
 SEARCH = 'https://itunes.apple.com/search'
 LOOKUP = 'https://itunes.apple.com/lookup'
 # charts end at 200 shows and searches at 100, with no next page
@@ -50,7 +51,7 @@ PODCAST_TITLE = 'Podcasts'
 BROWSE_TITLE = 'Podcast Browse'
 PODCAST_TABS = {PODCAST_TITLE: 'Subscribed podcasts', BROWSE_TITLE: 'Browse podcasts'}
 SHOW_TABS = (PODCAST_TITLE, BROWSE_TITLE)
-# the tab of earlier versions, dropped at start
+# the old tab, dropped at start
 OLD_EPISODES_TITLE = 'Podcast Episodes'
 # the same widths in and out of a show: the header does not jump
 SHOW_COLUMNS = (('order', '#', 58), ('cover', '', 30), ('filename', 'podcast', 300),
@@ -89,7 +90,7 @@ COUNTRY = None
 
 
 def get_country():
-    '''the store country chosen, else the Windows region's, us when unknown'''
+    # chosen, else the Windows region's
     global COUNTRY
     if COUNTRY is None:
         COUNTRY = GetPreference('podcast_country') or get_region() or 'us'
@@ -187,7 +188,6 @@ def get_chart(country, genre=None):
 
 
 def find(**query):
-    '''[show] for a browse choice'''
     if query.get('q'):
         body = read_json(SEARCH, dict(media='podcast', entity='podcast', term=query['q'],
                                       limit=SHOWS_LIMIT, country=get_country()))
@@ -200,7 +200,7 @@ def find_name(text):
 
 
 def get_categories():
-    '''[(id, name)] of the store's podcast genres, sub genres after, cached a day'''
+    # genres then sub genres, cached a day
     country = get_country()
     path = os.path.join(get_user_docapp_path(), 'podcast_lists.json')
     try:
@@ -223,7 +223,6 @@ def get_categories():
 
 
 def get_browse_choices():
-    '''[(label, query)] to browse by'''
     choices = [(TRENDING, dict())]
     choices += [(f'{CATEGORY_LABEL}{name}', dict(genre=id)) for id, name in get_categories()]
     return choices
@@ -259,7 +258,7 @@ def get_published(text):
 
 
 def get_episodes(show):
-    '''[episode] of a show from its RSS feed, newest first'''
+    # from the RSS feed, newest first
     root = xml.etree.ElementTree.fromstring(read_url(show['url'], most=FEED_BYTES))
     channel = root.find('channel')
     if channel is None:
@@ -301,7 +300,7 @@ def get_entries():
 
 
 def is_episode(url):
-    # a podcast episode's address (streamed while downloaded): it ends and can be sought
+    # an episode's address: it ends and can be sought
     return (get_entry(url) or {}).get('kind') == 'episode'
 
 
@@ -330,9 +329,9 @@ FILES = None
 
 
 def get_url_of_file(path):
-    '''the address a downloaded episode came from, None for any other file'''
+    # None for any other file
     global FILES
-    if not path:
+    if path is None or path == '':
         return None
     if FILES is None:
         FILES = dict((os.path.normcase(v['file']), url) for url, v in get_entries().items()
@@ -348,7 +347,7 @@ def get_file(url):
 
 def open_tab(listbox, title):
     index = [i for i, v in enumerate(listbox.innerList) if v.title == title]
-    if not index:
+    if len(index) == 0:
         selected = listbox.selectedList
         listbox.AddInnerList(title)
         listbox.SetSelectedList(selected)
@@ -379,8 +378,7 @@ def set_columns(inner, wanted):
 
 
 def repair_tabs(listbox):
-    '''podcast rows made again at the start from the address or file each holds: rows of
-    earlier versions could be left in old column places when their columns were set'''
+    # rows made again from their address or file
     for inner in listbox.innerList:
         if inner.title not in SHOW_TABS:
             continue
@@ -423,7 +421,7 @@ def is_show_list(inner):
 
 
 def drop_old_tabs(listbox):
-    '''the Episodes tab of earlier versions removed; shows open in their own tab now'''
+    # shows open in their own tab
     for index in reversed([i for i, v in enumerate(listbox.innerList)
                            if v.title == OLD_EPISODES_TITLE]):
         if len(listbox.innerList) == 1:
@@ -473,7 +471,6 @@ def show_rows(listbox, title, entries, select=True):
 
 
 def show_found(mainpanel, shows, label):
-    '''browsed shows in the Browse tab, selected'''
     remember(shows)
     inner = show_rows(mainpanel.ListBox, BROWSE_TITLE, shows)
     inner.browseLabel = label
@@ -526,7 +523,7 @@ EPISODES = {}
 
 
 def open_show(mainpanel, url):
-    '''a show opened in its tab as a folder at once, its episodes filled in when read'''
+    # opened at once, its episodes filled in when read
     show = get_entry(url)
     listbox = mainpanel.ListBox
     inner = listbox.innerList[listbox.selectedList]
@@ -547,7 +544,6 @@ LOADING_SHOWN = 0.15
 
 
 def is_loading(inner):
-    '''a show open in the tab with its episodes still being read'''
     since = LOADING.get(getattr(inner, 'podcastShow', None)) if is_inside_show(inner) else None
     return since is not None and time.time() - since >= LOADING_SHOWN
 
@@ -571,7 +567,7 @@ def read_episodes(mainpanel, inner, show):
 
 
 def enter_show(mainpanel, inner, show):
-    # the list kept to go back to, where it was; the show with its '..' alone till read
+    # the list kept to go back to; '..' alone till read
     listbox = mainpanel.ListBox
     inner.podcastBack = dict(
         items=list(inner.items), columns=inner.columns, selected=list(inner.selectedItems),
@@ -609,7 +605,7 @@ def opened(mainpanel, inner, show, episodes, error):
 
 
 def fill_episodes(mainpanel, inner, show, episodes):
-    '''the first page of a show's episodes, under its parent row'''
+    # the first page, under the parent row
     page = episodes[:EPISODES_PAGE]
     remember(page)
     inner.items = inner.items[:1] + [make_row(v, order, inner.columns)
@@ -621,7 +617,7 @@ def fill_episodes(mainpanel, inner, show, episodes):
 
 
 def more_episodes(mainpanel):
-    '''the next page of the open show's episodes, from those read'''
+    # the next page, from those read
     listbox = mainpanel.ListBox
     inner = listbox.innerList[listbox.selectedList]
     if is_inside_show(inner) is False or getattr(inner, 'podcastMore', False) is False:
@@ -689,7 +685,7 @@ def leave_show(inner):
 
 
 def go_back(mainpanel):
-    '''out of the show to the list it was opened from; False when not in a show'''
+    # False when not in a show
     listbox = mainpanel.ListBox
     inner = listbox.innerList[listbox.selectedList]
     if is_inside_show(inner) is False:
@@ -717,7 +713,7 @@ def get_subscribed_urls():
 
 
 def show_subscribed(mainpanel):
-    # chosen from another tab: as it was left, a show it is in kept; chosen again: the list
+    # from another tab: as left; chosen again: the list
     listbox = mainpanel.ListBox
     found = [i for i, v in enumerate(listbox.innerList) if v.title == PODCAST_TITLE]
     if found and is_inside_show(listbox.innerList[found[0]])\
@@ -750,6 +746,35 @@ def toggle_subscribed(mainpanel, url):
     radio.tell(mainpanel, f'{text}: {(get_entry(url) or {}).get("name", url)}')
 
 
+# files whose waveform is being made
+WAVES = set()
+
+
+def make_waveform(path):
+    # the waveform alone, kept where an analysis keeps its early one
+    mdx = mfeats.makemdx(path)
+    if path in WAVES or is_podcast_file(path) is False or mdx is None\
+            or mfeats.getby_mdx_wave(mdx) is not None:
+        return
+    WAVES.add(path)
+
+    def run():
+        try:
+            made = mfeats.get_file_waveform(path)
+            if made is not None:
+                waveform, duration, channel = made
+                mfeats.insert_mfeats_wave(mfeats.MFEATS(
+                    mdx=mdx, path=path, duration=duration, waveform=waveform,
+                    highlight=(0.0, 0.0), tempo=0.0, date=time.time(),
+                    version=mfeats.MFEATS_VERSION, channel=channel, bit=16, error=0,
+                    autogain=0.4))
+        except (OSError, ValueError, sqlite3.Error):
+            pass
+        finally:
+            WAVES.discard(path)
+    threading.Thread(target=run, daemon=True).start()
+
+
 def get_folder():
     # macroboxlib.is_podcast_file keeps these out of the analysis
     return os.path.join(get_user_docapp_path(), 'podcasts')
@@ -771,7 +796,7 @@ DOWNLOADING = {}
 
 
 def download(mainpanel, url, play=False):
-    '''an episode downloaded once (episodecache), the part played first; played when asked'''
+    # played when asked
     entry = get_entry(url)
     if entry is None or entry.get('kind') != 'episode':
         return False
@@ -788,7 +813,7 @@ def download(mainpanel, url, play=False):
 
 
 def get_download(mainpanel, url):
-    '''the episode's download into its file, started once; streams read it as it comes in'''
+    # started once; streams read it as it comes in
     entry = get_entry(url) or {}
     path = get_file_name(entry)
     DOWNLOADING.setdefault(url, 0)
@@ -804,14 +829,13 @@ def get_download(mainpanel, url):
 
 
 def open_stream(mainpanel, url):
-    '''(handle, error) of an episode played from its download as it comes in'''
     return episodecache.open_stream(get_download(mainpanel, url))
 
 
 def is_seekable_to(url, share):
-    # an episode streamed: anywhere when its server serves ranges, else as far as it has come
+    # without ranges: as far as it has come
     episode = episodecache.FILES.get(url)
-    if episode is None or episode.ranges or not episode.size:
+    if episode is None or episode.ranges or episode.size in (None, 0):
         return True
     return share <= episode.GetContiguous() / episode.size
 
@@ -836,6 +860,7 @@ def finished(mainpanel, url, path, error, play):
     # streamed meanwhile: on to the file where it is
     if play is False:
         swap_to_file(mainpanel, url, path)
+    make_waveform(path)
     prune(mainpanel, keep=(path,))
 
 
@@ -855,7 +880,7 @@ def set_limit_gb(mainpanel, value):
 
 
 def touch(path):
-    # played now: its file's time is when it was last used
+    # last used now
     try:
         os.utime(path, None)
     except OSError:
@@ -863,7 +888,7 @@ def touch(path):
 
 
 def get_cached_files():
-    '''[(path, size, time)] of the downloaded episodes, the oldest first'''
+    # oldest first
     found = []
     for root, _, names in os.walk(get_folder()):
         for name in names:
@@ -879,8 +904,7 @@ def get_cached_files():
 
 
 def prune(mainpanel, keep=()):
-    '''the oldest episodes removed till the folder is under the limit; the playing one,
-    those downloading and keep stay'''
+    # oldest first till under the limit; playing and downloading stay
     files = get_cached_files()
     total = sum(size for _, size, _ in files)
     limit = get_limit_gb() * 1024 ** 3
@@ -899,10 +923,15 @@ def prune(mainpanel, keep=()):
         if os.path.normcase(path) in kept or is_podcast_file(path) is False:
             continue
         url = get_url_of_file(path)
+        mdx = mfeats.makemdx(path)
         try:
             os.remove(path)
         except OSError:
             continue
+        try:
+            mfeats.delete_mfeats_wave(mdx)
+        except sqlite3.Error:
+            pass
         total -= size
         removed.append((path, url))
         folder = os.path.dirname(path)
@@ -936,7 +965,7 @@ def forget_files(mainpanel, removed):
         back = getattr(inner, 'podcastBack', None) or {}
         for rows, columns in ((inner.items, inner.columns), (inner.filterCache, inner.columns),
                               (back.get('items'), back.get('columns'))):
-            if not rows or columns is None:
+            if rows is None or len(rows) == 0 or columns is None:
                 continue
             keys = [v.key for v in columns]
             pathIdx, orderIdx = keys.index('path'), keys.index('order')
@@ -947,12 +976,12 @@ def forget_files(mainpanel, removed):
     listbox.reInitBuffer = True
 
 
-# a paused stream waits to be played before its file takes over
+# paused: swapped when played
 SWAP_WAIT_MS = 1000
 
 
 def swap_to_file(mainpanel, url, path):
-    '''the episode streaming from its address played on from its downloaded file'''
+    # streaming: on from the downloaded file
     playbox = mainpanel.PlayBox
     if playbox.cue.path != url or os.path.isfile(path) is False:
         return
@@ -969,7 +998,7 @@ def swap_to_file(mainpanel, url, path):
 
 
 def stream(mainpanel, listbox, url):
-    '''an episode played from its address at once, its file downloaded meanwhile'''
+    # played at once, downloaded meanwhile
     playbox = mainpanel.PlayBox
     inner = listbox.innerList[listbox.selectedList]
     keys = [v.key for v in inner.columns]
@@ -995,7 +1024,7 @@ def downloaded(mainpanel, url, path, play):
         keys = [v.key for v in inner.columns]
         pathIdx, orderIdx = keys.index('path'), keys.index('order')
         for rows in (inner.items, inner.filterCache):
-            if not rows:
+            if rows is None or len(rows) == 0:
                 continue
             for i, item in enumerate(rows):
                 if item[pathIdx] == url:
@@ -1020,8 +1049,7 @@ def downloaded(mainpanel, url, path, play):
 
 
 def open_row(mainpanel, listbox, url):
-    '''a podcast row double-clicked: a show's episodes, an episode downloaded and played;
-    False when it is neither'''
+    # a show's episodes, or an episode played; False otherwise
     if url == BACK_PATH:
         return go_back(mainpanel)
     entry = get_entry(url)
