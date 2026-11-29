@@ -81,8 +81,9 @@ def collect(listbox, skip_titles=(SEARCH_TITLE, SIMILAR_TITLE, FAVORITES_TITLE,
         for item in inner.items:
             values = dict(zip(keys, item))
             path = values.get('path')
-            # a station's stream is no song of the library
-            if not path or path in seen or audio.is_stream_path(path):
+            # a station's stream is no song of the library, nor a folder's row
+            if not path or path in seen or audio.is_stream_path(path)\
+                    or values.get('status') == 'folder':
                 continue
             seen.add(path)
             songs.append(make_song(values, tempi))

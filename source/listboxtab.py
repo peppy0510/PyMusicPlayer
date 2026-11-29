@@ -13,6 +13,7 @@ import library
 import macroboxstyle
 import math
 import os
+import podcast
 import stat
 import subprocess
 import sys
@@ -647,7 +648,8 @@ class ListBoxTab(RectBox, XXX):
         # if self.IsNeededSliderV():
         #     padV = ss
         # hh = self.GetRowsHeight()
-        hh = self.TabList.tab_height
+        # the sticky section header, as tall as the list's headers
+        hh = ListBoxTabList.HEADER_HEIGHT
         padH = 0
         padV = ss
         bw = w - padV - 2
@@ -774,34 +776,17 @@ class ListBoxTabHeader(RectBox):
         label, kind = tablist.GetCurrentSection()
         following = tablist.GetFollowingSection()
         self.drawn_sticky = ((label, kind), following)
-        # pushed up by the next section's header, its line with it
+        # the same header as in the list, pushed up by the next section's
         shift = following[2] - height if following else 0
-        lines = [(0, 1 + shift, width, 1 + shift)]
-        x = width - self.parent.scrollbar_size - 3
-        lines.append((x, 1, x, height))
-        color = self.parent.st.HEADER_PN_COLOR
-        dc.DrawLineList(lines, pens=wx.Pen(color, 1))
-        self.DrawName(dc, label, kind, height, shift)
+        tablist.DrawHeader(dc, shift, label, kind, 0, width)
         if following:
             body = tablist.GetRect()
             tablist.DrawHeader(dc, following[2], following[0], following[1], body.x,
                                body.width)
-        lines = [(0, 1, 0, self.GetSize().height)]
-        color = self.parent.st.HEADER_PN_COLOR
-        dc.DrawLineList(lines, pens=wx.Pen(color, 1))
-
-    def DrawName(self, dc, label, kind, height, shift=0):
-        # the section scrolled into, in capitals as the list's header
-        font = uikit.get_font(10)
-        dc.SetFont(font)
-        dc.SetTextForeground(self.parent.TabList.GetColours()[1])
-        # a pixel lower than the caps' middle, in line with the list's header
-        top = int(round(uikit.get_caps_top(font, 2, height - 2))) + 1 + shift
-        dc.DrawText(label.upper(), ListBoxTabList.HEADER_X, top)
-        caps = uikit.get_caps_ink(font)
-        draw_fold_mark(dc, ListBoxTabList.HEADER_X + dc.GetTextExtent(label.upper())[0] + 6,
-                       top + caps[0] + caps[1] / 2.0, is_section_folded(kind),
-                       self.parent.TabList.GetColours()[1])
+        # the edges beside the list and its scroll bar
+        x = width - self.parent.scrollbar_size - 3
+        dc.DrawLineList([(x, 1, x, height), (0, 1, 0, height)],
+                        pens=wx.Pen(self.parent.st.HEADER_PN_COLOR, 1))
 
     def OnSize(self, event=None):
         self.DirectDraw()
@@ -947,13 +932,17 @@ class ListBoxTabList(RectBox):
                           library.SIMILAR_TITLE)
         rects = [None] * len(titles)
         headers, normal = [], []
-        y = vpy + 2
+        # every section's header laid out alike; PLAYLISTS' sits just above the top, under
+        # the sticky header that shows the section scrolled into (ListBoxTabHeader)
+        y = vpy - self.HEADER_HEIGHT
+        headers.append((y, 'Playlists', 'playlists'))
+        y += self.HEADER_HEIGHT
 
         def row():
             return wx.Rect(1, round(y), round(width - 1), self.ROW_HEIGHT - 1)
 
         for i, title in enumerate(titles):
-            if title in library_titles or title in radio.RADIO_TABS\
+            if title in library_titles or podcast.is_own_tab(title)\
                     or title == library.FOLDER_TITLE or is_section_folded('playlists'):
                 continue
             rects[i] = row()
@@ -966,7 +955,6 @@ class ListBoxTabList(RectBox):
             y += self.ROW_HEIGHT
         # the library: favorite and recent tracks always, found ones when there are
         virtual = {}
-        y += 6
         headers.append((y, 'Library', 'library'))
         y += self.HEADER_HEIGHT
         for title in library_titles:
@@ -979,7 +967,6 @@ class ListBoxTabList(RectBox):
             else:
                 continue
             y += self.ROW_HEIGHT
-        y += 6
         headers.append((y, 'Radio', 'radio'))
         y += self.HEADER_HEIGHT
         for title in radio.RADIO_TABS:
@@ -990,9 +977,18 @@ class ListBoxTabList(RectBox):
             else:
                 virtual[title] = row()
             y += self.ROW_HEIGHT
+        headers.append((y, 'Podcasts', 'podcasts'))
+        y += self.HEADER_HEIGHT
+        for title in podcast.PODCAST_TABS:
+            if is_section_folded('podcasts'):
+                break
+            if title in titles:
+                rects[titles.index(title)] = row()
+            else:
+                virtual[title] = row()
+            y += self.ROW_HEIGHT
         # the folders: the roots, a row adding a root
         folder_rows = []
-        y += 6
         headers.append((y, 'Folders', 'folders'))
         y += self.HEADER_HEIGHT
         if is_section_folded('folders') is False:
@@ -1007,7 +1003,8 @@ class ListBoxTabList(RectBox):
         if adding is not None:
             rows.append(Struct(kind='add', rect=adding, index=None, title=self.ADD_PLAYLIST,
                                entry=None))
-        for kind, names in (('library', library_titles), ('radio', tuple(radio.RADIO_TABS))):
+        for kind, names in (('library', library_titles), ('radio', tuple(radio.RADIO_TABS)),
+                            ('podcast', tuple(podcast.PODCAST_TABS))):
             for title in names:
                 if title in titles and rects[titles.index(title)] is not None:
                     rows.append(Struct(kind=kind, rect=rects[titles.index(title)],
@@ -1173,7 +1170,7 @@ class ListBoxTabList(RectBox):
                 self.DrawRowIcon(dc, self.GetRowIcon(title), rect.x + self.ICON_X,
                                  rect.y + rect.height / 2.0, dim)
             # the radio's tabs by their names
-            name = radio.RADIO_TABS.get(title, title)
+            name = radio.RADIO_TABS.get(title, podcast.PODCAST_TABS.get(title, title))
             text = self.LimitTextLength(dc, name, rect.width - margin - self.ICON_ROOM)
             self.tips.Add(rect, name, text)
             th = dc.GetTextExtent(text)[1]
@@ -1224,11 +1221,11 @@ class ListBoxTabList(RectBox):
     ICON_ROOM = 20
 
     def GetRowIcon(self, title):
-        if title in (radio.RADIO_TITLE, library.FAVORITES_TITLE):
+        if title in (radio.RADIO_TITLE, library.FAVORITES_TITLE, podcast.PODCAST_TITLE):
             return 'star'
         if title == radio.BROWSE_TITLE:
             return 'radio'
-        if title in (library.SEARCH_TITLE, library.SIMILAR_TITLE):
+        if title in (library.SEARCH_TITLE, library.SIMILAR_TITLE, podcast.BROWSE_TITLE):
             return 'search'
         if title in (library.RECENT_TITLE, radio.RECENT_TITLE):
             return 'recent'
@@ -1305,7 +1302,7 @@ class ListBoxTabList(RectBox):
     @staticmethod
     def IsTitleClosable(title):
         # the radio's tabs, the favorite and recent tracks are not closed
-        return title not in radio.RADIO_TABS\
+        return podcast.is_own_tab(title) is False\
             and title not in (library.FAVORITES_TITLE, library.RECENT_TITLE)
 
     def GetCloseRect(self, row):
@@ -1486,12 +1483,23 @@ class ListBoxTabList(RectBox):
         elif row.title == radio.RECENT_TITLE:
             radio.show_recent(mainpanel)
         elif row.kind == 'radio':
+            again = row.index is not None and listbox.selectedList == row.index
             index = radio.open_tab(listbox, row.title)
             listbox.SetSelectedList(index)
-            # chosen again: back to the category; from another tab the search box does it
-            if row.title == radio.BROWSE_TITLE and mainpanel.ListSearch.browse_mode:
-                mainpanel.ListSearch.SearchText.ChangeValue('')
-                mainpanel.ListSearch.LeaveDirectorySearch()
+            # chosen again: back to the category; from another tab the search box sets it
+            if again and row.title == radio.BROWSE_TITLE:
+                mainpanel.ListSearch.BackToCategory()
+        elif row.title == podcast.PODCAST_TITLE:
+            podcast.show_subscribed(mainpanel)
+        elif row.kind == 'podcast':
+            again = row.index is not None and listbox.selectedList == row.index
+            index = podcast.open_tab(listbox, row.title)
+            listbox.SetSelectedList(index)
+            # chosen again inside a show: back to the list
+            if again and podcast.go_back(mainpanel):
+                pass
+            elif again and row.title == podcast.BROWSE_TITLE:
+                mainpanel.ListSearch.BackToCategory()
         elif row.index is not None:
             listbox.SetSelectedList(row.index)
             self.parent.DirectDraw()

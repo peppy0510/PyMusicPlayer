@@ -9,6 +9,7 @@ email: peppy0510@hotmail.com
 
 import audio
 import collections
+import hashlib
 import io
 import mfeats
 import math
@@ -26,6 +27,7 @@ import wx
 from PIL import Image
 from PIL import ImageEnhance
 from PIL import ImageStat
+from macroboxlib import is_podcast_file
 from utilities import get_user_docapp_path
 
 
@@ -33,6 +35,10 @@ from utilities import get_user_docapp_path
 COVER_SIZE = 64
 CACHE_ITEMS = 3000
 
+
+# workers for station and podcast pictures; thumbnails kept by picture
+PICTURE_WORKERS = 2
+PICTURES_KEPT = 64
 
 class ListImages():
 
@@ -46,7 +52,13 @@ class ListImages():
         self.asked = set()
         self.lock = threading.Lock()
         self.jobs = queue.LifoQueue()
-        threading.Thread(target=self.Run, daemon=True).start()
+        threading.Thread(target=self.Run, args=(self.jobs,), daemon=True).start()
+        # station and podcast pictures, from the network: workers of their own
+        self.picture_jobs = queue.LifoQueue()
+        for _ in range(PICTURE_WORKERS):
+            threading.Thread(target=self.Run, args=(self.picture_jobs,), daemon=True).start()
+        # thumbnails by their picture's bytes: episodes share their show's picture
+        self.pictures = collections.OrderedDict()
 
     def GetBitmap(self, kind, mdx, path, width, height, ground, square=False):
         '''the cell's bitmap, or None while it is being made'''
@@ -60,7 +72,8 @@ class ListImages():
         if image is None:
             if key not in self.asked:
                 self.asked.add(key)
-                self.jobs.put((key, path))
+                remote = kind == 'cover' and (audio.is_stream_path(path) or is_podcast_file(path))
+                (self.picture_jobs if remote else self.jobs).put((key, path))
             # old ground's picture until the new one is made, or it blinks
             return next((v for k, v in reversed(self.bitmaps.items()) if k[:4] == key[:4]),
                         None)
@@ -82,13 +95,13 @@ class ListImages():
             self.asked = set(k for k in self.asked if not (k[1] == mdx and k[0] == kind))
         if kind == 'cover':
             try:
-                os.remove(os.path.join(self.folder, f'{mdx}.png'))
+                os.remove(self.GetThumbnailPath(mdx))
             except OSError:
                 pass
 
-    def Run(self):
+    def Run(self, jobs):
         while True:
-            key, path = self.jobs.get()
+            key, path = jobs.get()
             try:
                 image = self.Make(key, path)
             except Exception:
@@ -116,25 +129,59 @@ class ListImages():
             return None
         return audio.paint_waveform_3band(resp.waveform, width, height, ground=ground)
 
+    def GetThumbnail(self, data):
+        # made once a picture, its copy to each row
+        key = hashlib.sha1(data).digest()
+        with self.lock:
+            picture = self.pictures.get(key)
+        if picture is None:
+            picture = get_opaque_or_alpha(Image.open(io.BytesIO(data)))
+            picture.thumbnail((COVER_SIZE, COVER_SIZE))
+            with self.lock:
+                self.pictures[key] = picture
+                while len(self.pictures) > PICTURES_KEPT:
+                    self.pictures.popitem(last=False)
+        return picture.copy()
+
+    def GetThumbnailPath(self, mdx):
+        # '-a': kept with its transparency; the older ones made without are left behind
+        return os.path.join(self.folder, f'{mdx}-a.png')
+
     def MakeCover(self, mdx, path, width, height, ground, square=False):
-        thumbnail = os.path.join(self.folder, f'{mdx}.png')
+        thumbnail = self.GetThumbnailPath(mdx)
         if os.path.isfile(thumbnail):
             # empty file: no cover
             if os.path.getsize(thumbnail) == 0:
                 return False
-            picture = Image.open(thumbnail).convert('RGB')
+            picture = get_opaque_or_alpha(Image.open(thumbnail))
         else:
+            # the one made before transparency was kept: not read again
+            older = os.path.join(self.folder, f'{mdx}.png')
+            if os.path.isfile(older):
+                try:
+                    os.remove(older)
+                except OSError:
+                    pass
             if audio.is_stream_path(path):
                 # station favicon, read on this worker
                 data = radio.fetch_picture(path)
             else:
-                data = read_cover(path)
+                data = None
+                # a downloaded podcast episode: its feed's picture, as the player shows
+                if is_podcast_file(path):
+                    import podcast
+                    url = podcast.get_url_of_file(path)
+                    data = radio.fetch_picture(url) if url else None
+                if data is None:
+                    data = read_cover(path)
             if data is None:
                 open(thumbnail, 'wb').close()
                 return False
-            picture = Image.open(io.BytesIO(data)).convert('RGB')
-            picture.thumbnail((COVER_SIZE, COVER_SIZE))
-            picture.save(thumbnail)
+            picture = self.GetThumbnail(data)
+            # whole or not at all: workers may make the same one
+            part = f'{thumbnail}.{threading.get_ident()}.part'
+            picture.save(part, 'PNG')
+            os.replace(part, thumbnail)
         # fitted in the square as it is, or cut to the square first
         if square:
             picture = picture.crop(get_square_box(*picture.size))
@@ -143,8 +190,17 @@ class ListImages():
         size = tuple(max(1, int(round(v * scale))) for v in picture.size)
         picture = picture.resize(size, Image.LANCZOS)
         canvas = Image.new('RGB', (width, height), tuple(int(v) for v in ground))
-        canvas.paste(picture, ((width - size[0]) // 2, (height - size[1]) // 2))
+        # a transparent picture (a station's logo) over the row's ground, as the player shows it
+        canvas.paste(picture, ((width - size[0]) // 2, (height - size[1]) // 2),
+                     picture if picture.mode == 'RGBA' else None)
         return numpy.asarray(canvas, dtype=numpy.uint8)
+
+
+def get_opaque_or_alpha(picture):
+    # RGBA when the picture has transparency, else RGB
+    if picture.mode in ('RGBA', 'LA', 'PA') or 'transparency' in picture.info:
+        return picture.convert('RGBA')
+    return picture.convert('RGB')
 
 
 # picture types taken as the cover: front or unspecified

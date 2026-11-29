@@ -6,7 +6,6 @@
 
 
 import images
-import io
 import listimages
 import macroboxstyle
 import mfeats
@@ -29,6 +28,7 @@ from coverbox import get_cover_label
 from coverbox import keep_copied_cover
 from coverbox import look_up_cover_for
 from coverbox import preset_cover
+from coverbox import read_image
 from coverbox import show_notice
 from macroboxlib import Button
 from macroboxlib import ConfirmDialogBox
@@ -1388,13 +1388,8 @@ class WebInfoBox(DialogBox):
 
     def MakeCover(self, data):
         # picture fitted in the cover square, or the ground alone
-        image = None
-        if data:
-            try:
-                image = wx.Image(io.BytesIO(data))
-            except Exception:
-                image = None
-        if image is not None and image.IsOk():
+        image = read_image(data)
+        if image is not None:
             w, h = image.GetSize()
             scale = min(self.COVER / w, self.COVER / h)
             image = image.Scale(max(1, int(w * scale)), max(1, int(h * scale)),
@@ -1412,11 +1407,8 @@ class WebInfoBox(DialogBox):
 
     def MakeThumb(self, data):
         side = LookUpList.ROW - 6
-        try:
-            image = wx.Image(io.BytesIO(data))
-        except Exception:
-            return None
-        if not image.IsOk():
+        image = read_image(data)
+        if image is None:
             return None
         w, h = image.GetSize()
         scale = min(side / w, side / h)

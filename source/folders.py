@@ -311,7 +311,8 @@ def find_tab(listbox):
 def is_folder_item(listbox, item, listIdx=None):
     # another tab's columns may have no status (a station's)
     inner = listbox.innerList[listbox.selectedList if listIdx is None else listIdx]
-    if inner.title != library.FOLDER_TITLE:
+    # a podcast show opened in its tab has a '..' row too (podcast.make_back_row)
+    if inner.title != library.FOLDER_TITLE and getattr(inner, 'podcastShow', None) is None:
         return False
     try:
         return listbox.GetItemValueByColumnKey(item, 'status', listIdx) == FOLDER_STATUS
@@ -479,12 +480,9 @@ def show_folder(mainpanel, path, made, readable, focus, job):
         inner.focus.item = inner.focus.shift = item
     elif rows:
         listbox.SelectAndFocusItem(found or 0)
-    # the search field's hint
-    mode = search.GetMode()
-    if mode == search.mode:
+    # the search field's hint: the folder opened
+    if search.HandlePlaceChange() is False and search.kind == 'folder':
         search.SetFolderHints()
-    else:
-        search.SetMode(mode, force=True)
     set_view(listbox, inner)
     status = mainpanel.StatusBox
     status.reading = None

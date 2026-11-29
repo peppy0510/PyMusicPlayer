@@ -108,10 +108,13 @@ def read_picture(path):
         data = None
     if data is None:
         mdx = audio.makemdx(path)
-        thumbnail = os.path.join(get_user_docapp_path(), 'covers', f'{mdx}.png')
-        if mdx and os.path.isfile(thumbnail) and os.path.getsize(thumbnail) > 0:
-            with open(thumbnail, 'rb') as f:
-                data = f.read()
+        # the list's thumbnail, kept with transparency (listimages) or made before
+        for name in (f'{mdx}-a.png', f'{mdx}.png'):
+            thumbnail = os.path.join(get_user_docapp_path(), 'covers', name)
+            if mdx and os.path.isfile(thumbnail) and os.path.getsize(thumbnail) > 0:
+                with open(thumbnail, 'rb') as f:
+                    data = f.read()
+                break
     if data is None:
         return None
     try:

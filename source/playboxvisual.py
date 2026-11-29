@@ -35,7 +35,7 @@ def get_span_text(seconds):
 
 def draw_live_trace(dc, parent, rect, seconds, spread=audio.WAVEFORM_BAND_SPREAD):
     '''a station's last seconds as a scrolling waveform, False for a file'''
-    if parent.IsStreamTrack() is False:
+    if parent.IsLiveStream() is False:
         return False
     trace = parent.GetLiveTrace()
     x, y, w, h = rect
@@ -1018,7 +1018,7 @@ class PlayBoxWaveDetail(RectBox):
 
     def GetZoomText(self):
         span = self.GetSpan()
-        if self.parent.IsStreamTrack():
+        if self.parent.IsLiveStream():
             return get_span_text(min(self.span, radio.TRACE_SECONDS))
         grid = self.parent.GetGrid()
         if grid is None or not grid.bpm:

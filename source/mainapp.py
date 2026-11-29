@@ -27,6 +27,7 @@ import subprocess
 import sys
 import threading
 import time
+import podcast
 import radio
 import wx
 
@@ -102,6 +103,10 @@ LIST_TAB_ANIMATION_DURATION = 80
 # search row height over the list
 SEARCH_ROW_HEIGHT = 32
 
+
+
+# podcast downloads checked against their limit after the start
+PRUNE_AFTER_MS = 10000
 
 class ListTabAnimationTimer(wx.Timer):
 
@@ -479,6 +484,10 @@ class MainFrame(wx.Frame, MacroBoxMenuBar, MacroBoxPreference, KeymapPreset):
         # radio tabs as station columns, once the lists are read
         radio.repair_playlist_columns(self.MainPanel.ListBox)
         radio.ensure_station_columns(self.MainPanel.ListBox, rebuild=True)
+        podcast.drop_old_tabs(self.MainPanel.ListBox)
+        podcast.repair_tabs(self.MainPanel.ListBox)
+        # downloads over the limit after it was lowered, once started
+        wx.CallLater(PRUNE_AFTER_MS, podcast.prune, self.MainPanel)
         # make room for rack modules open at close
         wx.CallAfter(self.FitRackRoom)
         fgsizer = wx.FlexGridSizer(1, 0, 0, 0)

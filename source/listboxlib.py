@@ -17,7 +17,7 @@ import math
 import mfeats
 import mutagen
 import os
-import radio
+import podcast
 import re
 import stat
 import threading
@@ -35,6 +35,10 @@ from utilities import Struct
 
 threadListLock = threading.Lock()
 
+
+
+# columns of pictures and marks: nothing to sort by
+UNSORTABLE_COLUMNS = ('status', 'cover', 'wave')
 
 class ListBoxListDnD(wx.FileDropTarget):
 
@@ -374,6 +378,11 @@ class ListControl():
         if folders.is_folder_view(self) and folders.is_folder_item(self, item):
             folders.open_row(self.parent, item)
             return
+        # a podcast's show opened, its episode downloaded first
+        path = self.innerList[self.selectedList].items[item][self.GetColumnKeyToIdx('path')]
+        if (audio.is_stream_path(path) or path == podcast.BACK_PATH)\
+                and podcast.open_row(self.parent, self, path):
+            return
         self.parent.PlayBox.OnStop()
         item = self.innerList[self.selectedList].items[item]
         self.parent.PlayBox.cue.path = item[self.GetColumnKeyToIdx('path')]
@@ -670,7 +679,7 @@ class ListControl():
                  if len([x for x in query if x in str(v[keyIdx]).lower()]) == queryLength]
         # starred songs alone, folder rows kept, the radio's tabs as they are
         inner = self.innerList[selectedList]
-        if getattr(self, 'filter_starred', False) and inner.title not in radio.RADIO_TABS:
+        if getattr(self, 'filter_starred', False) and podcast.is_own_tab(inner.title) is False:
             favorites = set(library.get_favorite_tracks())
             keys = [v.key for v in inner.columns]
             pathIdx, statusIdx = keys.index('path'), keys.index('status')
@@ -760,6 +769,8 @@ class ListControl():
         if selectedList is None:
             selectedList = self.selectedList
         idx = self.GetLastSortedColumn(selectedList)[0]
+        if idx is None:
+            return
         self.SortColumn(idx, selectedList)
         self.SortColumn(idx, selectedList)
 
@@ -1198,7 +1209,7 @@ class ListControl():
                 continue
             inner = self.innerList[listIdx]
             # the radio's tabs keep a station's columns (radio.ensure_station_columns)
-            if inner.title in radio.RADIO_TABS:
+            if podcast.is_own_tab(inner.title):
                 continue
             listKeys = [v.key for v in inner.columns]
             if sorted(listKeys) != sorted(keys):
@@ -1220,7 +1231,7 @@ class ListControl():
 
     def SyncColumnsToAll(self):
         # columns the same in every tab, and in new tabs
-        if self.innerList[self.selectedList].title in radio.RADIO_TABS:
+        if podcast.is_own_tab(self.innerList[self.selectedList].title):
             return
         self.CloneColumnsDefinitionToAll()
         SetPreference('columns', self.innerList[self.selectedList].columns)
@@ -1480,12 +1491,18 @@ class ListControl():
     def GetLastSortedColumn(self, selectedList=None):
         if selectedList is None:
             selectedList = self.selectedList
-        return self.innerList[selectedList].lastSortedColumn
+        inner = self.innerList[selectedList]
+        # sorted by a column with nothing to sort by (kept from before): not sorted
+        idx = inner.lastSortedColumn[0]
+        if idx is not None and (idx >= len(inner.columns)
+                                or inner.columns[idx].key in UNSORTABLE_COLUMNS):
+            inner.lastSortedColumn = [None, None]
+        return inner.lastSortedColumn
 
     def SetLastSortedColumn(self, idx_direction, selectedList=None):
         if selectedList is None:
             selectedList = self.selectedList
-        self.innerList[self.selectedList].lastSortedColumn = idx_direction
+        self.innerList[selectedList].lastSortedColumn = idx_direction
 
     def RemoveItemAll(self, selectedList=None):
         if selectedList is None:
@@ -1743,7 +1760,8 @@ class ListControl():
         orderIdx = self.GetColumnKeyToIdx('order', selectedList)
         statusIdx = self.GetColumnKeyToIdx('status', selectedList)
         lastSortedColumn = self.GetLastSortedColumn(selectedList)
-        if idx == statusIdx:
+        if idx is None or idx == statusIdx\
+                or self.innerList[selectedList].columns[idx].key in UNSORTABLE_COLUMNS:
             return
         if lastSortedColumn == [orderIdx, 1] and idx == orderIdx:
             return

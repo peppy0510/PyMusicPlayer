@@ -16,6 +16,7 @@ import macroboxstyle
 import math
 import mfeats
 import os
+import podcast
 import radio
 import stat
 import sys
@@ -46,6 +47,7 @@ from listboxtab import TabRenameBox
 from macroboxlib import Button
 from macroboxlib import COLOR_STATUS_BG
 from macroboxlib import ComboBox
+from macroboxlib import is_own_track
 from macroboxlib import NativeComboBox
 from macroboxlib import DialogBox
 from macroboxlib import DIALOG_GAP
@@ -500,7 +502,9 @@ class ListBoxList(RectBox):
 
     def OnBackButton(self, event):
         if folders.is_folder_view(self.parent) is False:
-            event.Skip()
+            # out of a podcast show
+            if podcast.go_back(self.parent.parent) is False:
+                event.Skip()
             return
         folders.go_up(self.parent.parent)
 
@@ -510,10 +514,37 @@ class ListBoxList(RectBox):
         self.DrawListItem(dc)
         self.DrawInsertItemLine(dc)
         self.DrawTextEdit(dc)
-        if folders.is_opening():
+        loading = self.GetLoadingText()
+        if folders.is_opening() or loading is not None:
             w, h = self.GetClientSize()
-            draw_spinner(dc, w / 2.0, h / 2.0, 14, (time.time() % 1.2) / 1.2 * math.pi * 2,
-                         macroboxstyle.current().UI.ACCENT)
+            draw_spinner(dc, w / 2.0, h / 2.0, self.SPINNER_RADIUS,
+                         (time.time() % 1.2) / 1.2 * math.pi * 2,
+                         macroboxstyle.current().UI.ACCENT, width=2)
+            if loading:
+                font = wx.Font(self.parent.font)
+                font.SetPixelSize((0, self.SPINNER_TEXT))
+                font.SetWeight(wx.FONTWEIGHT_NORMAL)
+                dc.SetFont(font)
+                # the list's text, dimmed: a note, not a heading
+                fg, bg = self.parent.st.LIST_FG_COLOR, self.parent.st.LIST_BG_COLOR
+                dc.SetTextForeground(wx.Colour(*[int(b + (f - b) * 0.45)
+                                                 for f, b in zip(fg[:3], bg[:3])]))
+                tw, th = dc.GetTextExtent(loading)
+                dc.DrawText(loading, int(w / 2.0 - tw / 2.0),
+                            int(h / 2.0 + self.SPINNER_RADIUS + 6))
+
+    # the loading mark in the list's middle, small
+    SPINNER_RADIUS = 8
+    SPINNER_TEXT = 11
+
+    def GetLoadingText(self):
+        # a podcast show's episodes or a directory on the way: '' for a spinner alone
+        inner = self.parent.innerList[self.parent.selectedList]
+        if podcast.is_loading(inner):
+            return 'Reading episodes'
+        if radio.is_browsing(inner) or podcast.is_browsing(inner):
+            return ''
+        return None
 
     def InitBuffer(self):
         # redraw only the changed rows when nothing else changed
@@ -535,6 +566,7 @@ class ListBoxList(RectBox):
         columns = lb.GetShownColumns()
         if any(getattr(column, 'key', None) in ('cover', 'wave') for column in columns)\
                 or getattr(self, 'spinning', False) or folders.is_opening()\
+                or self.GetLoadingText() is not None\
                 or self.TextEdit is not None\
                 or self.FileDrop.insertItemIdx is not None or self.buffer.bmp is None:
             return None
@@ -542,6 +574,8 @@ class ListBoxList(RectBox):
         mfeats = lb.parent.MFEATS
         if inner.title in (radio.BROWSE_TITLE, radio.RECENT_TITLE):
             favorites = tuple(sorted(radio.get_favorite_urls(lb)))
+        elif podcast.is_show_list(inner):
+            favorites = tuple(sorted(podcast.get_subscribed_urls()))
         elif inner.title not in radio.RADIO_TABS:
             favorites = tuple(library.get_favorite_tracks())
         else:
@@ -827,7 +861,9 @@ class ListBoxList(RectBox):
         favorites = set()
         # not starred: a faint outline
         outline = None
-        if self.parent.innerList[listIdx].title != radio.RADIO_TITLE:
+        # a show's episodes have no star: not the user's own songs (is_own_track)
+        if self.parent.innerList[listIdx].title not in (radio.RADIO_TITLE, podcast.PODCAST_TITLE)\
+                and podcast.is_inside_show(self.parent.innerList[listIdx]) is False:
             bg = wx.Colour(self.parent.st.LIST_BG_COLOR)
             fg = wx.Colour(self.parent.st.LIST_FG_COLOR)
             outline = wx.Colour(*[int(a + (b - a) * 0.22) for a, b in
@@ -835,6 +871,8 @@ class ListBoxList(RectBox):
         if self.parent.innerList[listIdx].title in (radio.BROWSE_TITLE, radio.RECENT_TITLE,
                                                     radio.RADIO_TITLE):
             favorites = radio.get_favorite_urls(self.parent)
+        elif podcast.is_show_list(self.parent.innerList[listIdx]):
+            favorites = podcast.get_subscribed_urls()
         elif self.parent.innerList[listIdx].title not in radio.RADIO_TABS:
             favorites = set(library.get_favorite_tracks())
         # stars and rings share one GraphicsContext (get_shared_gc)
@@ -885,7 +923,7 @@ class ListBoxList(RectBox):
                 path = self.parent.innerList[listIdx].items[item][pathIdx]
                 # on the play mark's centre
                 cy = row_size * row + rect.y - row_offset + int((row_size - 8) * 0.5) + 4.5
-                unanalyzed = status == '' and browsed is False
+                unanalyzed = status == '' and browsed is False and is_own_track(path)
                 analysing = path in procpath or unanalyzed or path in taskpath
                 if path in procpath:
                     draw_analysis_icon(dc, columns[i].x + self.MARK_X + 4, cy, True,
@@ -1056,10 +1094,10 @@ class ListBoxList(RectBox):
             return
         lists = self.parent.innerList
         current = lists[self.parent.selectedList]
-        if current.title in radio.RADIO_TABS:
+        if podcast.is_own_tab(current.title):
             tabs = [current]
         else:
-            tabs = [v for v in lists if v.title not in radio.RADIO_TABS]
+            tabs = [v for v in lists if podcast.is_own_tab(v.title) is False]
         count = max(len(v.items) for v in tabs)
         need = self.STAR_X + 5 + self.ORDER_GAP + digit * len(str(max(count, 1))) + margin
         if columns[orderIdx].show is False or columns[orderIdx].width >= need:
@@ -1195,8 +1233,9 @@ class ListBoxList(RectBox):
         item = self.parent.PosY2Item(event.Y)
         if item < 0 or item >= self.parent.GetItemsLength():
             return None
-        # folder rows are never starred
-        if folders.is_folder_view(self.parent) and folders.is_folder_item(self.parent, item):
+        # folder rows are never starred, nor a show's episodes
+        if folders.is_folder_item(self.parent, item)\
+                or podcast.is_inside_show(self.parent.innerList[self.parent.selectedList]):
             return None
         return item
 
@@ -1218,9 +1257,13 @@ class ListBoxList(RectBox):
         self.star_down = item
         self.reInitBuffer = True
         path = self.parent.GetItemValueByColumnKey(item, 'path')
-        if self.parent.innerList[self.parent.selectedList].title in (
-                radio.BROWSE_TITLE, radio.RECENT_TITLE, radio.RADIO_TITLE):
+        title = self.parent.innerList[self.parent.selectedList].title
+        if title in (radio.BROWSE_TITLE, radio.RECENT_TITLE, radio.RADIO_TITLE):
             radio.toggle_favorite(self.parent.parent, path)
+        elif podcast.is_show_list(self.parent.innerList[self.parent.selectedList]):
+            podcast.toggle_subscribed(self.parent.parent, path)
+        elif is_own_track(path) is False:
+            return True
         else:
             toggle_favorite_tracks(self.parent, [path])
         return True
@@ -1230,7 +1273,8 @@ class ListBoxList(RectBox):
 
     def CATCH_EVT_GLOBAL(self, event):
         # only when a turning icon was in the rows last drawn
-        turning = getattr(self, 'spinning', False) or folders.is_opening()
+        turning = getattr(self, 'spinning', False) or folders.is_opening()\
+            or self.GetLoadingText() is not None
         if turning and time.time() - getattr(self, 'spin_lap', 0.0) >= self.SPIN_INTERVAL:
             self.spin_lap = time.time()
             self.reInitBuffer = True
@@ -1577,6 +1621,13 @@ class ListBoxList(RectBox):
                 and isinstance(wx.Window.FindFocus(), wx.TextCtrl) is False:
             self.ShowSelectedItemMenu()
 
+        # a podcast show: Backspace back to its list, Enter as a double click
+        if podcast.is_inside_show(self.parent.innerList[self.parent.selectedList]):
+            if event.KeyCode in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and namespace is None:
+                self.parent.LeftDoubleClick(None)
+            if event.KeyCode == wx.WXK_BACK and namespace is None:
+                podcast.go_back(self.parent.parent)
+
         # folder tab: Enter opens or plays, Backspace opens the parent
         if folders.is_folder_view(self.parent):
             if event.KeyCode in (wx.WXK_RETURN, wx.WXK_NUMPAD_ENTER) and namespace is None:
@@ -1614,10 +1665,21 @@ class ListBoxList(RectBox):
     SONG_KEYS = ('open_id3tageditor', 'look_up_cover', 'open_websearch_1', 'open_websearch_2',
                  'open_websearch_3')
 
+    def AreSelectedOwnTracks(self):
+        # only the user's own songs are edited (is_own_track)
+        listbox = self.parent
+        paths = [listbox.GetItemValueByColumnKey(v, 'path') for v in listbox.GetSelectedItems()]
+        if paths and all(is_own_track(v) for v in paths):
+            return True
+        radio.tell(listbox.parent, 'Stations and podcast episodes are not edited', True)
+        return False
+
     def OpenScriptEditBox(self, event):
         self.parent.parent.parent.OnScriptEditor(event)
 
     def OpenItemEditBox(self, event):
+        if self.AreSelectedOwnTracks() is False:
+            return
         self.parent.parent.parent.DialogBox = ItemEditBox(self)
         x, y, w, h = self.parent.parent.parent.GetRect()
         width, height = self.parent.parent.parent.DialogBox.GetSize()
@@ -2222,10 +2284,9 @@ class SearchText(wx.TextCtrl):
             search.live_search.Stop()
             search.live_search = None
         search.searched = None
-        if search.mode == 'browse':
+        if search.IsDirectory():
             search.SearchDirectory(text)
-            return
-        if search.IsLibraryScope():
+        elif search.IsLibraryScope():
             search.SearchLibrary(text)
 
     def OnFocus(self, event):
@@ -2290,32 +2351,32 @@ class SearchComboFilter(NativeComboBox):
         self.Choose(event.GetString())
 
     def Choose(self, label):
-        # select by label: the hidden combo keeps the choices
-        self.SetStringSelection(label)
-        self.parent.reInitBuffer = True
-        if self.parent.browse_mode:
-            # radio Browse: the directory by the chosen category
-            found = [v for v in self.parent.browse_choices if v[0] == label]
-            if found:
-                label, query = found[0]
-                # the category replaces a name searched
-                self.parent.browse_category = label
-                self.parent.searched = None
-                if len(self.parent.SearchText.GetValue().strip()) > 0:
-                    self.parent.SearchText.ChangeValue('')
-                radio.browse(self.parent.parent, label,
-                             lambda: radio.get_stations(**query))
-            return
-        if self.parent.mode == 'favorites':
-            keys = dict(self.parent.FAVORITE_KEYS)
-            query_columnKey = keys.get(label, 'filename')
-        else:
-            query_columnKey = label.lower()
-        value = self.parent.parent.ListSearch.SearchText.GetValue()
-        self.parent.query_columnKey = query_columnKey
-        if value == '':
-            return
-        self.parent.parent.ListBox.FilterItemsAll(query_columnKey, value)
+        self.parent.Choose(label)
+
+
+# the playlist filter's columns, and a station's or a podcast's
+FILTER_COLUMNS = ('Filename', 'Album', 'Artist', 'Title', 'Genre', 'Key', 'Tempo', 'Type', 'Path')
+NAME_COLUMNS = (('Name', 'filename'), ('Tags', 'genre'))
+# what the search field is for each kind of list shown (ListBoxSearch.GetKind):
+# field: 'filter' filters the rows shown, 'directory' searches a directory into its tab
+# columns: the filter's chooser; hints: (full, short); chooser: its width;
+# star, scopes: the starred and THIS LIST / LIBRARY keys; more: next page at the end
+SEARCH_KINDS = {
+    'playlist': dict(field='filter', columns='columns', chooser=96, star=True, scopes=True,
+                     hints=('Filter this playlist', 'Filter')),
+    'folder': dict(field='filter', columns='columns', chooser=96, star=True, hints=None),
+    'stations': dict(field='filter', columns='names', chooser=96,
+                     hints=('Filter stations by name or tags', 'Filter stations')),
+    'podcasts': dict(field='filter', columns='names', chooser=190,
+                     hints=('Filter podcasts by name or author', 'Filter podcasts')),
+    'episodes': dict(field='filter', columns='names', chooser=190, more='episodes',
+                     hints=('Filter episodes by name', 'Filter episodes')),
+    'radio': dict(field='directory', directory=radio, chooser=190, more='radio',
+                  hints=('Station name, searched as you type', 'Station name')),
+    'podcast': dict(field='directory', directory=podcast, chooser=190,
+                    hints=('Podcast name, searched as you type', 'Podcast name')),
+}
+LIBRARY_HINTS = ('Search all playlists (found in the Search tab)', 'Search all playlists')
 
 
 class ListBoxSearch(RectBox):
@@ -2337,13 +2398,15 @@ class ListBoxSearch(RectBox):
         self.scope_rects = []
         self.chooser_width = 96
         self.drawn = None
-        # the selected tab's search state (SetMode)
-        self.mode = 'playlist'
+        # the kind of list shown (SEARCH_KINDS) and which list: set by Enter
+        self.kind = None
+        self.place = None
         self.scope = GetPreference('search_scope') or 'list'
-        self.browse_mode = False
         self.browse_choices = []
-        # the Browse tab's chosen list, back to it when the field empties
-        self.browse_category = 'Top voted'
+        # the directory searched: radio stations or podcasts
+        self.directory = radio
+        # each directory's chosen list, back to it when the field empties
+        self.categories = {radio: 'Top voted', podcast: podcast.TRENDING}
         self.live_search = None
         self.searched = None
         # the playlist searched from, restored when the field empties
@@ -2362,8 +2425,7 @@ class ListBoxSearch(RectBox):
             else:
                 button_color += [(self.button_color_off)]
         self.button_color = button_color
-        # hint and scope parts kept; the mode set again only on a change
-        self.SetMode(self.mode, force=True)
+        self.Enter('playlist', False)
         self.InitBuffer()
 
     def GetRectIdx(self, xy):
@@ -2374,17 +2436,193 @@ class ListBoxSearch(RectBox):
                 return i
         return None
 
-    # what the field searches, by the selected tab
-    FAVORITE_KEYS = (('Name', 'filename'), ('Tags', 'genre'))
     SCOPES = (('list', 'THIS LIST'), ('library', 'LIBRARY'))
     LIVE_SEARCH_MS = 600
     LIBRARY_SEARCH_MS = 350
     LIVE_SEARCH_LEAST = 2
     # a Browse name search's label; a category's otherwise
     NAME_LABEL = 'Name: '
+    # rows left under the view when the next page is read
+    MORE_ROWS = 20
+
+    def GetKind(self):
+        '''the kind of the list shown, a key of SEARCH_KINDS'''
+        listbox = self.parent.ListBox
+        inner = listbox.innerList[listbox.selectedList]
+        if podcast.is_inside_show(inner):
+            return 'episodes'
+        return {radio.BROWSE_TITLE: 'radio', podcast.BROWSE_TITLE: 'podcast',
+                library.FOLDER_TITLE: 'folder', radio.RADIO_TITLE: 'stations',
+                radio.RECENT_TITLE: 'stations', podcast.PODCAST_TITLE: 'podcasts'}.get(
+                    inner.title, 'playlist')
+
+    def GetPlace(self):
+        # the list shown: its tab, a podcast show opened in it
+        listbox = self.parent.ListBox
+        inner = listbox.innerList[listbox.selectedList]
+        return inner.Id, getattr(inner, 'podcastShow', None)
+
+    def GetSpec(self):
+        return SEARCH_KINDS[self.kind]
+
+    def IsDirectory(self):
+        return self.GetSpec()['field'] == 'directory'
 
     def IsLibraryScope(self):
-        return self.mode == 'playlist' and self.scope == 'library'
+        return self.kind == 'playlist' and self.scope == 'library'
+
+    def HandlePlaceChange(self):
+        '''another list shown: the field set for its kind; True when it changed.
+        The one rule: another list starts with the search empty. Its exceptions: the library's
+        search goes on between playlists (its results are the Search tab), and a directory
+        showing a name's results has that name in the field (Enter)'''
+        kind, place = self.GetKind(), self.GetPlace()
+        if place == self.place and kind == self.kind:
+            return False
+        moved = self.place is not None and place != self.place
+        if moved and self.scope == 'library' and self.kind == 'playlist' and kind == 'playlist':
+            moved = False
+        self.place = place
+        self.Enter(kind, moved)
+        return True
+
+    def Enter(self, kind, moved):
+        '''the field, its hint and its chooser for a kind of list; emptied when moved'''
+        last, self.kind = self.kind, kind
+        spec = SEARCH_KINDS[kind]
+        if last is not None and SEARCH_KINDS[last].get('columns') == 'columns':
+            self.playlist_key = self.query_columnKey
+        if moved:
+            self.ClearSearch()
+        combo = self.SearchComboFilter
+        if spec['field'] == 'directory':
+            self.EnterDirectory(spec)
+        elif spec['columns'] == 'columns':
+            self.query_columnKey = getattr(self, 'playlist_key', 'filename')
+            combo.Set(list(FILTER_COLUMNS))
+            label = self.query_columnKey.capitalize()
+            combo.SetStringSelection(label if label in FILTER_COLUMNS else FILTER_COLUMNS[0])
+        else:
+            combo.Set([label for label, _ in NAME_COLUMNS])
+            combo.SetSelection(0)
+            self.query_columnKey = NAME_COLUMNS[0][1]
+        if spec['field'] != 'directory':
+            self.SetHints(*self.GetFilterHints(spec))
+        self.chooser_width = spec['chooser']
+        self.reInitBuffer = True
+        self.OnSize()
+
+    def GetFilterHints(self, spec):
+        if self.kind == 'folder':
+            path = folders.get_current() or ''
+            return (f'Filter {path}' if path else 'Filter this folder',
+                    f'Filter {folders.get_name(path)}' if path else 'Filter')
+        if self.IsLibraryScope():
+            return LIBRARY_HINTS
+        return spec['hints']
+
+    def SetFolderHints(self):
+        # the open folder in the hint
+        self.SetHints(*self.GetFilterHints(self.GetSpec()))
+
+    def ClearSearch(self):
+        # the field emptied and every filter let go, a search on its way dropped
+        if self.live_search is not None:
+            self.live_search.Stop()
+            self.live_search = None
+        self.searched = None
+        self.SearchText.ChangeValue('')
+        self.parent.ListBox.SetFilterOffAll()
+
+    def EnterDirectory(self, spec):
+        # the chosen category's list, or the name searched when the tab shows its results
+        directory = self.directory = spec['directory']
+        combo, text = self.SearchComboFilter, self.SearchText
+        self.SetHints(*spec['hints'])
+        listbox = self.parent.ListBox
+        shown = getattr(listbox.innerList[listbox.selectedList], 'browseLabel', None)
+        named = shown[len(self.NAME_LABEL):] if shown and shown.startswith(self.NAME_LABEL)\
+            else None
+        if shown and named is None:
+            self.categories[directory] = shown
+        if named:
+            text.ChangeValue(named)
+            text.SetInsertionPointEnd()
+            self.searched = named
+        category = self.categories[directory]
+        combo.Set([category])
+        combo.SetSelection(0)
+        self.browse_choices = [(category, dict())]
+
+        def run():
+            try:
+                choices = directory.get_browse_choices()
+            except Exception:
+                return
+            wx.CallAfter(filled, choices)
+
+        def filled(choices):
+            if not self or self.IsDirectory() is False or self.directory is not directory:
+                return
+            self.browse_choices = choices
+            labels = [label for label, _ in choices]
+            if self.categories[directory] not in labels:
+                self.categories[directory] = labels[0]
+            combo.Set(labels)
+            combo.SetStringSelection(self.categories[directory])
+            # a genre or country's query known only now
+            if len(text.GetValue().strip()) == 0:
+                self.ShowCategory()
+        threading.Thread(target=run, daemon=True).start()
+        if not named:
+            self.ShowCategory()
+
+    def Choose(self, label):
+        '''a chooser's choice: a directory's category read, or the filter's column'''
+        self.SearchComboFilter.SetStringSelection(label)
+        self.reInitBuffer = True
+        text = self.SearchText.GetValue()
+        if self.IsDirectory():
+            found = [v for v in self.browse_choices if v[0] == label]
+            if not found:
+                return
+            label, query = found[0]
+            # the category replaces a name searched
+            self.categories[self.directory] = label
+            self.searched = None
+            if len(text.strip()) > 0:
+                self.SearchText.ChangeValue('')
+            directory = self.directory
+            directory.browse(self.parent, label, lambda: directory.find(**query), query)
+            return
+        if self.GetSpec()['columns'] == 'names':
+            self.query_columnKey = dict(NAME_COLUMNS).get(label, 'filename')
+        else:
+            self.query_columnKey = label.lower()
+        if text:
+            self.parent.ListBox.FilterItemsAll(self.query_columnKey, text)
+
+    def ShowCategory(self):
+        '''the field empty in a directory: its chosen category's list, read when not shown'''
+        self.searched = None
+        if self.IsDirectory() is False:
+            return
+        listbox = self.parent.ListBox
+        inner = listbox.innerList[listbox.selectedList]
+        if inner.title != self.directory.BROWSE_TITLE:
+            return
+        # what the tab shows once the query on its way is answered
+        latest = self.directory.BROWSING
+        if latest is None:
+            latest = getattr(inner, 'browseLabel', None)
+        if latest != self.categories[self.directory]:
+            self.Choose(self.categories[self.directory])
+
+    def BackToCategory(self):
+        # a directory's row chosen again in the sidebar: back to its category
+        if self.IsDirectory():
+            self.SearchText.ChangeValue('')
+            self.ShowCategory()
 
     def SetScope(self, scope):
         # playlist search: filter released for the library scope, and back
@@ -2394,9 +2632,39 @@ class ListBoxSearch(RectBox):
         SetPreference('search_scope', scope)
         self.parent.ListBox.SetFilterOffAll()
         self.searched = None
-        self.SetMode(self.mode, force=True)
+        self.Enter(self.kind, False)
         if scope == 'library':
             self.SearchLibrary()
+
+    def OnSearchTyped(self, event):
+        # a directory or the library searched once typing pauses; a filter follows typing
+        event.Skip()
+        if self.live_search is not None:
+            self.live_search.Stop()
+            self.live_search = None
+        value = self.SearchText.GetValue().strip()
+        if self.IsDirectory():
+            if value:
+                self.live_search = wx.CallLater(self.LIVE_SEARCH_MS, self.SearchDirectory)
+            else:
+                self.ShowCategory()
+        elif self.IsLibraryScope():
+            if value:
+                self.live_search = wx.CallLater(self.LIBRARY_SEARCH_MS, self.SearchLibrary)
+            else:
+                self.LeaveLibrarySearch()
+
+    def SearchDirectory(self, text=None):
+        self.live_search = None
+        if not self or self.IsDirectory() is False:
+            return
+        text = (self.SearchText.GetValue() if text is None else text).strip()
+        if len(text) < self.LIVE_SEARCH_LEAST or text == self.searched:
+            return
+        self.searched = text
+        directory = self.directory
+        directory.browse(self.parent, f'{self.NAME_LABEL}{text}',
+                         lambda: directory.find_name(text), dict(name=text))
 
     def SearchLibrary(self, text=None):
         # library search: results in the Search tab
@@ -2418,107 +2686,6 @@ class ListBoxSearch(RectBox):
         self.parent.ListTab.TabList.reInitBuffer = True
         listbox.reInitBuffer = True
 
-    def GetMode(self):
-        listbox = self.parent.ListBox
-        title = listbox.innerList[listbox.selectedList].title
-        if title == radio.BROWSE_TITLE:
-            return 'browse'
-        if title == library.FOLDER_TITLE:
-            return 'folder'
-        if title in (radio.RADIO_TITLE, radio.RECENT_TITLE):
-            return 'favorites'
-        return 'playlist'
-
-    def SetMode(self, mode, force=False):
-        last, self.mode = self.mode, mode
-        self.browse_mode = mode == 'browse'
-        combo, text = self.SearchComboFilter, self.SearchText
-        if last == 'playlist':
-            self.playlist_key = self.query_columnKey
-        if mode == 'browse':
-            # release the filter: it would hide the directory's rows
-            text.ChangeValue('')
-            self.parent.ListBox.SetFilterOffAll()
-            self.SetHints('Station name, searched as you type', 'Station name')
-            # a category shown is the one chosen, kept after a restart
-            listbox = self.parent.ListBox
-            shown = getattr(listbox.innerList[listbox.selectedList], 'browseLabel', None)
-            if shown is not None and shown.startswith(self.NAME_LABEL) is False:
-                self.browse_category = shown
-            combo.Set([self.browse_category])
-            combo.SetSelection(0)
-            self.chooser_width = 190
-
-            def run():
-                try:
-                    choices = radio.get_browse_choices()
-                except Exception:
-                    return
-                wx.CallAfter(filled, choices)
-
-            def filled(choices):
-                if not self or self.browse_mode is False:
-                    return
-                self.browse_choices = choices
-                labels = [label for label, _ in choices]
-                if self.browse_category not in labels:
-                    self.browse_category = labels[0]
-                combo.Set(labels)
-                combo.SetStringSelection(self.browse_category)
-                # a genre or country's query known only now
-                if len(text.GetValue().strip()) == 0:
-                    self.LeaveDirectorySearch()
-            self.browse_choices = [('Top voted', dict())]
-            threading.Thread(target=run, daemon=True).start()
-            # the field emptied: the category's stations, not a name searched
-            self.LeaveDirectorySearch()
-        elif mode == 'favorites':
-            # recent stations too
-            self.SetHints('Filter stations by name or tags', 'Filter stations')
-            combo.Set([label for label, _ in self.FAVORITE_KEYS])
-            combo.SetSelection(0)
-            self.query_columnKey = self.FAVORITE_KEYS[0][1]
-            self.chooser_width = 96
-        elif mode == 'folder':
-            self.SetFolderHints()
-            self.query_columnKey = getattr(self, 'playlist_key', 'filename')
-            combo.Set(list(combo.choices))
-            combo.SetStringSelection(self.query_columnKey.capitalize()
-                                     if self.query_columnKey.capitalize() in combo.choices
-                                     else combo.choices[0])
-            self.chooser_width = 96
-        elif self.scope == 'library':
-            self.SetHints('Search all playlists (found in the Search tab)',
-                          'Search all playlists')
-            # chooser kept in place but shown off, so the field width stays
-            self.chooser_width = 96
-        else:
-            self.SetHints('Filter this playlist', 'Filter')
-            self.query_columnKey = getattr(self, 'playlist_key', 'filename')
-            combo.Set(list(combo.choices))
-            combo.SetStringSelection(self.query_columnKey.capitalize()
-                                     if self.query_columnKey.capitalize() in combo.choices
-                                     else combo.choices[0])
-            self.chooser_width = 96
-        self.OnSize()
-
-    def OnSearchTyped(self, event):
-        # Browse and library searched once typing pauses; filters follow typing
-        event.Skip()
-        if self.live_search is not None:
-            self.live_search.Stop()
-            self.live_search = None
-        if self.browse_mode:
-            if len(self.SearchText.GetValue().strip()) > 0:
-                self.live_search = wx.CallLater(self.LIVE_SEARCH_MS, self.SearchDirectory)
-            else:
-                self.LeaveDirectorySearch()
-        elif self.IsLibraryScope():
-            if self.SearchText.GetValue().strip():
-                self.live_search = wx.CallLater(self.LIBRARY_SEARCH_MS, self.SearchLibrary)
-            else:
-                self.LeaveLibrarySearch()
-
     def LeaveLibrarySearch(self):
         # field emptied: back to the playlist searched from
         self.searched = None
@@ -2534,40 +2701,30 @@ class ListBoxSearch(RectBox):
                 listbox.reInitBuffer = True
                 return
 
-    def LeaveDirectorySearch(self):
-        # field emptied: back to the chosen category's stations
-        self.searched = None
+    def CheckMore(self):
+        # scrolled near the end: a directory's or a show's next page
+        more = self.GetSpec().get('more')
+        if more is None:
+            return
         listbox = self.parent.ListBox
         inner = listbox.innerList[listbox.selectedList]
-        if inner.title != radio.BROWSE_TITLE:
+        if more == 'radio':
+            waiting = getattr(inner, 'browseMore', False) is False or radio.EXTENDING is not None
+        else:
+            waiting = getattr(inner, 'podcastMore', False) is False or listbox.IsFiltered()
+        if waiting:
             return
-        # what the tab shows once the query on its way is answered
-        latest = radio.BROWSING
-        if latest is None:
-            latest = getattr(inner, 'browseLabel', None)
-        if latest == self.browse_category:
-            return
-        self.SearchComboFilter.Choose(self.browse_category)
-
-    def SearchDirectory(self, text=None):
-        self.live_search = None
-        if not self or self.browse_mode is False:
-            return
-        text = (self.SearchText.GetValue() if text is None else text).strip()
-        if len(text) < self.LIVE_SEARCH_LEAST or text == self.searched:
-            return
-        self.searched = text
-        radio.browse(self.parent, f'{self.NAME_LABEL}{text}',
-                     lambda: radio.get_stations(name=text))
+        shown = listbox.GetShownItemsIdx()
+        if len(shown) > 0 and max(shown) >= len(inner.items) - self.MORE_ROWS:
+            (radio.browse_more if more == 'radio' else podcast.more_episodes)(self.parent)
 
     def CATCH_EVT_GLOBAL(self, event):
         if self.parent.HasToSkipEvent():
             return
-        mode = self.GetMode()
-        if mode != self.mode:
-            self.SetMode(mode)
+        self.HandlePlaceChange()
         self.HandleEventDrawnControls(event)
-        if mode == 'browse' or self.IsLibraryScope():
+        self.CheckMore()
+        if self.IsDirectory() or self.IsLibraryScope():
             # directory and library rows are not filtered
             return
         if self.onClient and event.LeftDown\
@@ -2724,7 +2881,7 @@ class ListBoxSearch(RectBox):
             right -= chooser + gap
         # the scope switch left of the chooser, for a playlist
         self.scope_rects = []
-        if self.mode == 'playlist':
+        if self.GetSpec().get('scopes'):
             for key, label in self.SCOPES[::-1]:
                 width = 74
                 right -= width
@@ -2736,7 +2893,7 @@ class ListBoxSearch(RectBox):
         self.sidebar_rect = wx.Rect(gap, top, 26, h - 11)
         left = gap + 26 + gap
         self.star_rect = wx.Rect(0, 0, 0, 0)
-        if self.mode in ('playlist', 'folder'):
+        if self.GetSpec().get('star'):
             self.star_rect = wx.Rect(left, top, 26, h - 11)
             left += 26 + gap
         # as tall as the keys and on their rows
@@ -2760,12 +2917,6 @@ class ListBoxSearch(RectBox):
         self.text_best = self.SearchText.GetBestSize().height
         self.text_xys = ((10, 5),)
         self.DirectDraw()
-
-    def SetFolderHints(self):
-        # the open folder in the hint, filtered as a playlist
-        path = folders.get_current() or ''
-        self.SetHints(f'Filter {path}' if path else 'Filter this folder',
-                      f'Filter {folders.get_name(path)}' if path else 'Filter')
 
     def SetHints(self, full, short):
         # the field's hint, its short one when the field is narrow (FitHint)
@@ -2827,12 +2978,12 @@ class ListBoxSearch(RectBox):
                 return
         if self.chooser_rect.width > 0 and self.IsLibraryScope() is False\
                 and self.IsInRect(self.chooser_rect, point):
-            menu = wx.Menu()
-            for label in self.SearchComboFilter.GetStrings():
-                item = menu.AppendCheckItem(wx.ID_ANY, label)
-                item.Check(label == self.SearchComboFilter.GetStringSelection())
-                menu.Bind(wx.EVT_MENU, lambda e, label=label: self.SearchComboFilter.Choose(label),
-                          item)
+            if self.IsDirectory():
+                menu = self.MakeBrowseMenu()
+            else:
+                menu = wx.Menu()
+                for label in self.SearchComboFilter.GetStrings():
+                    self.AppendChoice(menu, label, label)
             # under the chooser, from its left
             rect = self.chooser_rect
             self.parent.SetPopupMenu(menu, tuple(self.ClientToScreen(
@@ -2842,6 +2993,72 @@ class ListBoxSearch(RectBox):
             self.SearchText.SetFocus()
         elif self.IsInRect(self.field_rect, point):
             self.SearchText.SetFocus()
+
+
+    def AppendChoice(self, menu, label, text):
+        item = menu.AppendCheckItem(wx.ID_ANY, text)
+        item.Check(label == self.SearchComboFilter.GetStringSelection())
+        menu.Bind(wx.EVT_MENU, lambda e, label=label: self.Choose(label), item)
+
+    def MakeBrowseMenu(self):
+        # directory categories: genres and countries in submenus
+        labels = self.SearchComboFilter.GetStrings()
+        chosen = self.SearchComboFilter.GetStringSelection()
+        menu = wx.Menu()
+        directory = self.directory
+        prefixes = tuple(prefix for _, prefix in directory.MENU_GROUPS)
+        for label in labels:
+            if label.startswith(prefixes) is False:
+                self.AppendChoice(menu, label, label)
+        for title, prefix in directory.MENU_GROUPS:
+            top, groups = radio.get_menu_groups(labels, prefix)
+            if len(top) == 0:
+                continue
+            sub = wx.Menu()
+            for label in top:
+                self.AppendChoice(sub, label, self.GetChoiceText(label, prefix))
+            sub.AppendSeparator()
+            for name, chunk in groups:
+                group = wx.Menu()
+                for label in chunk:
+                    self.AppendChoice(group, label, self.GetChoiceText(label, prefix))
+                sub.AppendSubMenu(group, name.replace('&', '&&'))
+            shown = f'{title}: {chosen[len(prefix):]}' if chosen.startswith(prefix) else title
+            menu.AppendSubMenu(sub, shown.replace('&', '&&'))
+        if directory is podcast:
+            # the store's country: its charts, genres and search
+            stores = wx.Menu()
+            for code, name in podcast.COUNTRIES:
+                item = stores.AppendCheckItem(wx.ID_ANY, name)
+                item.Check(code == podcast.get_country())
+                stores.Bind(wx.EVT_MENU, lambda e, code=code: self.SetPodcastCountry(code), item)
+            menu.AppendSeparator()
+            menu.AppendSubMenu(stores, 'Store country')
+            # downloaded episodes kept under this size, the least recently played removed
+            limits = wx.Menu()
+            for value in podcast.LIMITS_GB:
+                item = limits.AppendCheckItem(wx.ID_ANY, f'{value} GB')
+                item.Check(value == podcast.get_limit_gb())
+                limits.Bind(wx.EVT_MENU, lambda e, value=value: podcast.set_limit_gb(
+                    self.parent, value), item)
+            menu.AppendSubMenu(limits, 'Download limit')
+        return menu
+
+    def SetPodcastCountry(self, code):
+        # its own genres: back to its top podcasts
+        if code == podcast.get_country():
+            return
+        podcast.set_country(code)
+        self.categories[podcast] = podcast.TRENDING
+        self.SearchText.ChangeValue('')
+        self.Enter(self.kind, False)
+        self.Choose(podcast.TRENDING)
+
+    def GetChoiceText(self, label, prefix):
+        # the name and its station count
+        count = getattr(self.directory, 'COUNTS', {}).get(label)
+        name = label[len(prefix):].replace('&', '&&')
+        return f'{name}  ({count:,})' if count else name
 
 
 class ListBoxSliderV(RectBox):
@@ -3378,6 +3595,9 @@ class ListBoxPopupItem(wx.Menu, OpenWebLinkHandler):
         selected = listbox.GetSelectedItems()
         stations = bool(selected) and all(
             audio.is_stream_path(rows[i][pathIdx]) for i in selected if i < len(rows))
+        # the user's own songs: starred, edited, analyzed; not stations nor podcast episodes
+        tracks = bool(selected) and all(
+            is_own_track(rows[i][pathIdx]) for i in selected if i < len(rows))
 
         # grouped: play and keep | tags and analysis | similar | file | remove
         title = listbox.innerList[listbox.selectedList].title
@@ -3393,19 +3613,21 @@ class ListBoxPopupItem(wx.Menu, OpenWebLinkHandler):
 
         if single:
             add(1, 'Play')
-        if not stations:
+        if tracks:
             # star or unstar a song in the favorite tracks
             paths = self.GetSelectedPaths()
             starred = set(library.get_favorite_tracks())
             add_item('Remove from Favorite tracks' if paths and all(v in starred for v in paths)
                      else 'Add to Favorite tracks', self.OnToggleFavoriteTracks)
-        if stations and title != radio.RADIO_TITLE:
+        if podcast.is_podcast_tab(title):
+            self.AddPodcastItems(add_item, title)
+        elif stations and title != radio.RADIO_TITLE:
             # kept in the radio's favorites
             add_item('Add to Favorite stations', self.OnAddFavorites)
         if title == radio.RADIO_TITLE:
             add_item('Add Station URL...', self.OnAddStationURL)
 
-        if not stations:
+        if tracks:
             # ConvertTempoRange
 
             self.itemConvertTempoRange = wx.Menu()
@@ -3517,6 +3739,37 @@ class ListBoxPopupItem(wx.Menu, OpenWebLinkHandler):
     def OnAddStationURL(self, event):
         radio.add_url(self.parent.parent.parent)
 
+    def AddPodcastItems(self, add_item, title):
+        # shows: episodes and subscribing; episodes: downloading
+        paths = self.GetSelectedPaths()
+        if podcast.is_show_list(self.parent.parent.innerList[self.parent.parent.selectedList]):
+            if len(paths) == 1:
+                add_item('Open Episodes', self.OnOpenEpisodes)
+            if paths:
+                subscribed = podcast.get_subscribed_urls()
+                add_item('Unsubscribe' if all(v in subscribed for v in paths) else 'Subscribe',
+                         self.OnToggleSubscribed)
+        elif any(audio.is_stream_path(v) for v in paths):
+            add_item('Download', self.OnDownloadEpisodes)
+
+    def OnOpenEpisodes(self, event):
+        paths = self.GetSelectedPaths()
+        if len(paths) == 1:
+            podcast.open_show(self.parent.parent.parent, paths[0])
+
+    def OnToggleSubscribed(self, event):
+        paths = self.GetSelectedPaths()
+        subscribed = podcast.get_subscribed_urls()
+        on = all(v in subscribed for v in paths)
+        for path in paths:
+            if (path in subscribed) is on:
+                podcast.toggle_subscribed(self.parent.parent.parent, path)
+
+    def OnDownloadEpisodes(self, event):
+        for path in self.GetSelectedPaths():
+            if audio.is_stream_path(path):
+                podcast.download(self.parent.parent.parent, path)
+
     def OnScriptControl(self, event):
         idx = event.GetId() - 131
         selected = self.scriptcontrol_preset[idx]
@@ -3589,6 +3842,8 @@ class ListBoxPopupItem(wx.Menu, OpenWebLinkHandler):
                      dict(zip([v.key for v in inner.columns], inner.items[selected[0]])))
 
     def EditSelectedItem(self):
+        if self.parent.AreSelectedOwnTracks() is False:
+            return
         self.parent.parent.parent.DialogBox = ItemEditBox(self.parent)
         x, y, w, h = self.parent.parent.parent.parent.GetRect()
         width, height = self.parent.parent.parent.DialogBox.GetSize()

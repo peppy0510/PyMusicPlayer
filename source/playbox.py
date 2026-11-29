@@ -15,6 +15,7 @@ import library
 import listimages
 import math
 import os
+import podcast
 import radio
 import re
 import tempfile
@@ -28,6 +29,8 @@ from macroboxlib import COUNTS
 from macroboxlib import FONT_PLAYINFO
 from macroboxlib import GetPreference
 from macroboxlib import SetPreference
+from macroboxlib import is_own_track
+from macroboxlib import is_podcast_file
 from macroboxlib import pointer_window
 from macroboxlib import DrawPending
 from macroboxlib import PaintUnpainted
@@ -247,7 +250,7 @@ class PlayBox(RectBox, PlayBoxControl):
 
     def LookUpCover(self):
         path = self.cue.path
-        if self.IsStreamTrack() or not path:
+        if is_own_track(path) is False:
             return
         tags = audio.get_id3(path, [u'TPE1', u'TIT2']) or dict()
         coverbox.look_up_cover_for(self.parent.ListBox, [dict(
@@ -256,7 +259,7 @@ class PlayBox(RectBox, PlayBoxControl):
 
     def OpenTrackEditor(self):
         # the editor edits the list's selection: select the playing song
-        if self.IsStreamTrack():
+        if is_own_track(self.cue.path) is False:
             return
         found = self.GetPlayingListItemIdx()
         if not found:
@@ -323,7 +326,7 @@ class PlayBox(RectBox, PlayBoxControl):
 
     def HandleTrackEditor(self, event, box=None, menu_only=False):
         # double-click or menu on the title, cover or info: the tag editor
-        if self.parent.HasToSkipEvent() or self.IsStreamTrack():
+        if self.parent.HasToSkipEvent() or is_own_track(self.cue.path) is False:
             return
         if event.LeftDClick and event.rectIdx is not None and menu_only is False:
             # after the event: the editor is modal
@@ -842,7 +845,7 @@ class PlayBoxTitle(RectBox):
         import listbox
         self.star_rect = None
         self.starred = self.IsStarred()
-        if self.parent.cue.path is None:
+        if self.parent.cue.path is None or self.CanStar() is False:
             return
         self.star_rect = wx.Rect(cx - 7, cy - 8, 15, 16)
         r = self.STAR_RADIUS - 1 if self.star_down else self.STAR_RADIUS
@@ -858,11 +861,15 @@ class PlayBoxTitle(RectBox):
                                   zip(bg.Get()[:3], fg.Get()[:3])])
             listbox.draw_star_outlines(dc, [(cx + 0.5, cy + 0.5)], r, outline)
 
+    def CanStar(self):
+        # a station in the radio's favorites, the user's own song in the favorite tracks
+        return self.parent.IsLiveStream() or is_own_track(self.parent.cue.path)
+
     def IsStarred(self):
         path = self.parent.cue.path
-        if path is None:
+        if path is None or self.CanStar() is False:
             return False
-        if self.parent.IsStreamTrack():
+        if self.parent.IsLiveStream():
             # drawn at start before the list box is made
             listbox = getattr(self.parent.parent, 'ListBox', None)
             if listbox is None:
@@ -871,7 +878,7 @@ class PlayBoxTitle(RectBox):
         return path in library.get_favorite_tracks()
 
     def GetStarTip(self):
-        kind = 'Favorites' if self.parent.IsStreamTrack() else 'Favorite tracks'
+        kind = 'Favorites' if self.parent.IsLiveStream() else 'Favorite tracks'
         return f'Remove from {kind}' if self.starred else f'Add to {kind}'
 
     def HandleStar(self, event):
@@ -900,14 +907,24 @@ class PlayBoxTitle(RectBox):
         return True
 
     def ToggleStar(self):
-        if self.parent.IsStreamTrack():
+        if self.parent.IsLiveStream():
             radio.toggle_favorite(self.parent.parent, self.parent.cue.path)
-        else:
+        elif self.CanStar():
             self.parent.ToggleFavoriteTrack()
 
+    def GetEpisode(self):
+        # the podcast episode playing, streamed or downloaded; None for any other
+        path = self.parent.cue.path
+        url = path if self.parent.IsStreamTrack() else podcast.get_url_of_file(path)
+        entry = podcast.get_entry(url) if url else None
+        return entry if entry and entry.get('kind') == 'episode' else None
+
     def GetSubtitle(self):
-        # the file's folder; for a station its name
-        if self.parent.IsStreamTrack():
+        # the file's folder; for a station its name; for an episode its podcast
+        episode = self.GetEpisode()
+        if episode is not None:
+            return episode.get('tags') or 'Podcast'
+        if self.parent.IsLiveStream():
             if radio.get_stream_title(self.parent.cue.hStream):
                 return self.GetStationName()
             return 'Internet radio'
@@ -923,7 +940,11 @@ class PlayBoxTitle(RectBox):
         self.title_type = title_type
 
     def GetTitle(self):
-        if self.parent.IsStreamTrack():
+        # an episode, streamed or downloaded, by its name
+        episode = self.GetEpisode()
+        if episode is not None:
+            return episode.get('name') or self.parent.cue.path
+        if self.parent.IsLiveStream():
             # what the station plays now, or its name
             return radio.get_stream_title(self.parent.cue.hStream) or self.GetStationName()
         if self.parent.cue.path is None:
@@ -1254,8 +1275,11 @@ class PlayBoxInfo(RectBox):
         remain = f'-{int(left / 60):02d}:{int(left % 60):02d}.{int(left % 1 * 100):02d}'
         segments = [f'{tempo:05.1f}', key, position, duration, remain]
         if self.parent.IsStreamTrack():
-            # a station: how long it has played, LIVE
-            segments = ['', '', position, 'LIVE']
+            # from an address: no tempo, no key; a station's LIVE, an episode's length
+            if self.parent.IsLiveStream():
+                segments = ['', '', position, 'LIVE']
+            else:
+                segments = ['', '', position, duration, remain]
             connecting = self.parent.GetStreamConnecting()
             if connecting is not None:
                 segments = ['', '', f'Connecting {int(connecting)}s', '']
@@ -1367,17 +1391,15 @@ class PlayBoxApic(RectBox):
             return None
         im = Image.open(buf)
         if 'icc_profile' in im.info:
+            # its profile dropped: written again as a PNG
             im.info.pop('icc_profile')
             rebuf = io.BytesIO()
             im.save(rebuf, 'PNG')
-            rebuf.seek(0)
-            bmp = wx.Image(rebuf)
+            artwork = rebuf.getvalue()
             rebuf.close()
-        else:
-            buf.seek(0)
-            bmp = wx.Image(buf)
         buf.close()
-        return bmp if bmp.IsOk() and bmp.GetHeight() > 0 else None
+        bmp = coverbox.read_image(artwork)
+        return bmp if bmp is not None and bmp.GetHeight() > 0 else None
 
     def GetShownImage(self, image):
         # cut to a square on its middle (View > Square Album Images)
@@ -1547,6 +1569,11 @@ class PlayBoxApic(RectBox):
         if self.parent.IsStreamTrack():
             url = self.parent.cue.path
             return ('radio', url, radio.get_picture(url))
+        # a downloaded podcast episode: its feed's picture
+        if is_podcast_file(self.parent.cue.path):
+            url = podcast.get_url_of_file(self.parent.cue.path)
+            if url is not None:
+                return ('radio', url, radio.get_picture(url))
         return self.parent.cue.path
 
     def HandleApicChange(self, forced=False):

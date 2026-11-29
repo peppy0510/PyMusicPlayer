@@ -19,6 +19,7 @@ import mfeats
 # import modpybass as pybass
 import numpy
 import os
+import podcast
 import radio
 import sys
 import threading
@@ -31,6 +32,7 @@ from macroboxlib import ListBoxColumn
 from macroboxlib import MakeMusicFileItem
 from macroboxlib import SUPPORTED_AUDIO_TYPE
 from macroboxlib import SetPreference
+from macroboxlib import is_podcast_file
 # from pybass import bass as pybass
 import pybass
 # import pybass
@@ -38,6 +40,10 @@ import pybass
 from utilities import Struct
 # from macroboxlib import *
 
+
+
+def format_time(seconds):
+    return f'{int(seconds // 60):02d}:{int(seconds % 60):02d}'
 
 class PlayBoxDnD(wx.FileDropTarget):
 
@@ -218,6 +224,9 @@ class AudioControl(threading.Thread):
     def NoteRecent(self, path):
         if path != self.parent.cue.path or self.parent.IsPlaying() is False:
             return
+        # a downloaded episode played: kept longer in the cache
+        if is_podcast_file(path):
+            podcast.touch(path)
         (radio.note_recent if audio.is_stream_path(path) else library.note_recent)(path)
 
     def SetTempo(self):
@@ -493,7 +502,11 @@ class AudioControl(threading.Thread):
             # station: as it comes, no reverse or key lock
             self.connecting = time.time()
             try:
-                self.hStream, self.stream_error = radio.open_stream(self.path)
+                if podcast.is_episode(self.path):
+                    self.hStream, self.stream_error = podcast.open_stream(
+                        self.parent.parent, self.path)
+                else:
+                    self.hStream, self.stream_error = radio.open_stream(self.path)
             finally:
                 self.connecting = None
             self.reversible = False
@@ -702,6 +715,16 @@ class PlayBoxControl():
             waveform = None
         self.cue.waveform = waveform
 
+    def SetEpisodeStreamLength(self):
+        # an episode streamed: its length once the stream tells it
+        if (self.cue.duration or 0.0) > 0.0:
+            return
+        duration = audio.get_duration(self.cue.hStream)
+        if duration > 0.0:
+            self.cue.duration = duration
+            self.SetTrackOffsetTime(0.0)
+            self.SetTrackFinishTime(duration)
+
     def SetStreamCue(self):
         # station: no analysis, no length, no waveform
         for key in ('dbresp', 'mfeats', 'mdx', 'wave', 'early'):
@@ -765,9 +788,12 @@ class PlayBoxControl():
             self.cue.position = self.GetResumeTime()
 
         if self.IsStreamTrack():
-            # station: only a failed opening to handle
+            # station: only a failed opening to handle; an episode: its length and end
             if self.AudioControl.failed:
                 self.HandleStreamFailure()
+            elif self.IsLiveStream() is False:
+                self.SetEpisodeStreamLength()
+                self.HandleEventTrackFinishTime()
             return
 
         if self.pending.mdx:
@@ -2031,12 +2057,17 @@ class PlayBoxControl():
             or pybass.BASS_ChannelIsActive(self.cue.hStream) == pybass.BASS_ACTIVE_STALLED
 
     def IsStreamTrack(self):
-        # internet radio station row
+        # played from an address: a station or an episode not downloaded yet; no analysis,
+        # no tempo change (the buffer would drain)
         return audio.is_stream_path(self.cue.path)
 
+    def IsLiveStream(self):
+        # a station on air: no length, no seeking, its live waveform
+        return self.IsStreamTrack() and podcast.is_episode(self.cue.path) is False
+
     def GetLiveTrace(self):
-        # a station's recent waveform columns; None for a file
-        if self.IsStreamTrack() is False:
+        # a station's recent waveform columns; None for a file or an episode
+        if self.IsLiveStream() is False:
             return None
         return self.live_trace.Get(self.cue.hStream, self.IsPlaying())
 
@@ -2058,6 +2089,13 @@ class PlayBoxControl():
         return position
 
     def SetPositionTime(self, position):
+        # an episode streamed: anywhere, but as far as it has come from a server without ranges
+        if self.IsStreamTrack() and self.IsLiveStream() is False:
+            duration = self.GetDurationTime() or 0.0
+            if duration > 0 and podcast.is_seekable_to(self.cue.path, position / duration) is False:
+                radio.tell(self.parent, f'Its server sends it only in order: {format_time(position)}'
+                           ' once the download is there', True)
+                return
         self.AudioControl.resume = position
 
     def SetResumeTime(self, position):
@@ -2238,9 +2276,14 @@ class PlayBoxControl():
         return True
 
     def PlayAndFocusCueFileAround(self, direction):
-        path = self.GetCueFileAroundPath(direction)
-        if path is None:
+        found = self.GetCueItemAround(direction)
+        if found is None:
             return False
+        listIdx, itemIdx = found
+        listbox = self.parent.ListBox
+        path = listbox.GetItemValueByColumnKey(itemIdx, 'path', listIdx)
+        # the row itself, not another with the same path
+        self.cue.order = self.GetItemOrder(listIdx, itemIdx)
         self.cue.path = path
         self.cue_around = (path, direction)
         self.OnPlay()
@@ -2253,6 +2296,19 @@ class PlayBoxControl():
         return False
 
     def GetCueFileAroundPath(self, direction):
+        found = self.GetCueItemAround(direction)
+        if found is None:
+            return None
+        return self.parent.ListBox.GetItemValueByColumnKey(found[1], 'path', found[0])
+
+    def GetItemOrder(self, listIdx, itemIdx):
+        keys = [v.key for v in self.parent.ListBox.innerList[listIdx].columns]
+        if 'order' not in keys:
+            return None
+        return self.parent.ListBox.innerList[listIdx].items[itemIdx][keys.index('order')]
+
+    def GetCueItemAround(self, direction):
+        '''(listIdx, itemIdx) of the row before or after the playing one, None at an end'''
         if self.cue.path is None:
             return None
         listItemIdx = self.GetPlayingListItemIdx()
@@ -2275,9 +2331,7 @@ class PlayBoxControl():
             targetItemIdx += direction
         else:
             return None
-        targetPath = self.parent.ListBox\
-            .GetItemValueByColumnKey(targetItemIdx, 'path', listIdx)
-        return targetPath
+        return listIdx, targetItemIdx
 
     def GetCueFilesAhead(self, count):
         '''the next count songs of the playing list, as they will be reached'''
@@ -2314,6 +2368,12 @@ class PlayBoxControl():
             .GetItemsIdxByColumnKeyValue('path', self.cue.path, listIdx)
         if pathItemsIdx == []:
             return []
+        # the same path twice in the list: the row played, by its order
+        if len(pathItemsIdx) > 1:
+            order = getattr(self.cue, 'order', None)
+            same = [v for v in pathItemsIdx if self.GetItemOrder(listIdx, v) == order]
+            if same:
+                return [listIdx, same[0]]
         return [listIdx, pathItemsIdx[0]]
 
     def __del__(self):

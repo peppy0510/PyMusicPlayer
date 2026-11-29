@@ -21,6 +21,7 @@ import webbrowser
 import webinfo
 import wx
 
+from PIL import Image
 from macroboxlib import Button
 from macroboxlib import ConfirmDialogBox
 from macroboxlib import DialogBox
@@ -34,6 +35,7 @@ from macroboxlib import GetPreferences
 from macroboxlib import SetPreference
 from macroboxlib import StaticText
 from macroboxlib import TextCtrl
+from macroboxlib import is_own_track
 
 
 class CoverDrop(wx.FileDropTarget):
@@ -53,6 +55,33 @@ COVER_PRESETS = {'Fix Scan': 'scan', 'Crop to Square': 'square'}
 COVER_TIP = 'Click to edit the cover; right-click for more'
 COVER_HOVER_WORD = 'Edit'
 
+
+
+PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
+
+
+def read_image(data):
+    '''a picture's bytes as a wx.Image, None when unreadable; a PNG written again without
+    its metadata, and libpng's warnings kept out of message boxes (a duplicate eXIf did)'''
+    if not data:
+        return None
+    if data[:8] == PNG_SIGNATURE:
+        try:
+            picture = Image.open(io.BytesIO(data))
+            picture.load()
+            buf = io.BytesIO()
+            picture.save(buf, 'PNG')
+            data = buf.getvalue()
+        except (OSError, ValueError, SyntaxError):
+            pass
+    quiet = wx.LogNull()
+    try:
+        image = wx.Image(io.BytesIO(data))
+    except Exception:
+        image = None
+    finally:
+        del quiet
+    return image if image is not None and image.IsOk() else None
 
 def draw_cover_edge(gc, x, y, w, h, hover, ground):
     # quiet edge; hovered: dimmed, an Edit pill
@@ -190,11 +219,8 @@ class CoverField(wx.Window):
     def SetData(self, data, note=''):
         self.data, self.note, self.bitmap = data, note, None
         if data:
-            try:
-                image = wx.Image(io.BytesIO(data))
-            except Exception:
-                image = None
-            if image is not None and image.IsOk():
+            image = read_image(data)
+            if image is not None:
                 w, h = self.GetClientSize()
                 scale = min((w - 2) / float(image.GetWidth()), (h - 2) / float(image.GetHeight()))
                 self.bitmap = wx.Bitmap(image.Scale(max(1, int(image.GetWidth() * scale)),
@@ -1053,12 +1079,12 @@ def show_notice(parent, title, message):
     box.ShowModal()
 
 
-def draw_spinner(dc, cx, cy, radius, angle, colour):
+def draw_spinner(dc, cx, cy, radius, angle, colour, width=3):
     # a loading mark: three quarters of a ring, turned by angle (radians)
     gc = wx.GraphicsContext.Create(dc)
     if gc is None:
         return
-    gc.SetPen(gc.CreatePen(wx.GraphicsPenInfo(wx.Colour(colour)).Width(3)
+    gc.SetPen(gc.CreatePen(wx.GraphicsPenInfo(wx.Colour(colour)).Width(width)
                            .Cap(wx.CAP_ROUND)))
     path = gc.CreatePath()
     path.AddArc(cx, cy, radius, angle, angle + math.pi * 1.5, True)
@@ -1091,13 +1117,8 @@ def fit_picture(data, side, ground):
 
 def fit_image(data, side, ground):
     # fit_picture's, as an image
-    image = None
-    if data:
-        try:
-            image = wx.Image(io.BytesIO(data))
-        except Exception:
-            image = None
-    if image is None or not image.IsOk():
+    image = read_image(data)
+    if image is None:
         return None, None
     w, h = image.GetSize()
     scale = min(side / w, side / h)
@@ -2025,10 +2046,8 @@ class CoverLookUpBox(DialogBox):
         elif self.square and listimages.is_square(data) is False:
             data = listimages.square_cover(data)
             changed = True
-        try:
-            size = wx.Image(io.BytesIO(data)).GetSize()
-        except Exception:
-            size = None
+        image = read_image(data)
+        size = image.GetSize() if image is not None else None
         self.outputs[url] = (data, size, changed)
         return self.outputs[url]
 
@@ -2204,8 +2223,7 @@ class PasteCoverBox(ConfirmDialogBox):
 def paste_cover(listbox, tracks):
     '''the copied cover written to tracks, each (path, mdx), asked first'''
     data = copied_cover['data']
-    tracks = [(path, mdx) for path, mdx in tracks
-              if path != '' and audio.is_stream_path(path) is False]
+    tracks = [(path, mdx) for path, mdx in tracks if is_own_track(path)]
     if data is None or len(tracks) == 0:
         return
     answer = []

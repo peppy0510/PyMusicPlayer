@@ -346,12 +346,33 @@ def pass_to_another_instance(initfile):
     win32file.WriteFile(p, data)
 
 
+# the downloaded podcasts' folder, read once: asked on every frame
+PODCAST_FOLDER = None
+
+
+def is_podcast_file(path):
+    # a downloaded podcast episode: speech, nothing to analyze
+    global PODCAST_FOLDER
+    if PODCAST_FOLDER is None:
+        PODCAST_FOLDER = os.path.normcase(os.path.join(get_user_docapp_path(), 'podcasts')
+                                          + os.sep)
+    return isinstance(path, str) and os.path.normcase(path).startswith(PODCAST_FOLDER)
+
+
+def is_own_track(path):
+    '''a song file of the user's: analyzed, edited, starred and in the library; not a
+    station's stream nor a downloaded podcast episode (a cache file, removed past its limit)'''
+    return isinstance(path, str) and path != '' and audio.is_stream_path(path) is False\
+        and is_podcast_file(path) is False
+
+
 def MakeStreamItem(path, order, columns):
     # an internet radio station's row: no length, no analysis (status 'stream')
     import radio
     station = radio.get_station(path) or {}
     values = dict(status='stream', order=order, filename=station.get('name') or path,
-                  duration='LIVE', type=station.get('codec') or 'radio', path=path,
+                  duration=station.get('duration') or 'LIVE',
+                  type=station.get('codec') or 'radio', path=path,
                   genre=station.get('tags', ''), album=station.get('country', ''),
                   bitrate=str(station.get('bitrate') or ''),
                   mdx='stream-' + hashlib.sha1(path.encode('utf-8')).hexdigest()[:16])
@@ -904,8 +925,7 @@ class MFEATS_Scheduler(ThreadTimer):
         self.parent.ListBox.List.DirectDraw()
 
     def AddMFEATSTask(self, path, urgent=False, forced=False, redraw=True):
-        # a station's stream has nothing to analyze
-        if audio.is_stream_path(path):
+        if is_own_track(path) is False:
             return
         # gone from its folder: nothing to analyze
         if os.path.isfile(path) is False:
@@ -1190,8 +1210,8 @@ class MFEATS_Scheduler(ThreadTimer):
         threading.Thread(target=self.FindAheadTasks, args=(paths,), daemon=True).start()
 
     def FindAheadTasks(self, paths):
-        due = [v for v in paths if audio.is_stream_path(v) is False
-               and os.path.isfile(v) and self.IsAnalysisDone(v) is False]
+        due = [v for v in paths if is_own_track(v) and os.path.isfile(v)
+               and self.IsAnalysisDone(v) is False]
         wx.CallAfter(self.QueueAhead, due)
 
     def QueueAhead(self, due):
@@ -1322,7 +1342,7 @@ class MFEATS_Network_Scheduler(wx.Timer):
         self.procs_limit = int(value)
 
     def AddMFEATSTask(self, path, urgent=False, forced=False):
-        if audio.is_stream_path(path):
+        if is_own_track(path) is False:
             return
         resp = mfeats.getby_key_value('path', path, waveform=False)
         if resp is not None and forced is False:
