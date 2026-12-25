@@ -608,8 +608,8 @@ class ListControl():
         oldPath = self.GetItemValueByColumnKey(itemIdx, 'path', selectedList)
         if newPath == oldPath:
             return False
-        # a song's file only, never a folder
-        if os.path.isdir(oldPath):
+        # a song's file only, never a folder; a name of its own, never '.mp3' alone
+        if os.path.isdir(oldPath) or os.path.splitext(newPath)[1] == '':
             return False
         try:
             os.rename(oldPath, newPath)
@@ -646,7 +646,7 @@ class ListControl():
             return False
         try:
             with mfeats.tags_written(path):
-                mutagen_mp3 = mutagen.mp3.MP3(path)
+                mutagen_mp3 = mfeats.open_mp3(path)
                 attr = getattr(mutagen.id3, id3Key)
                 mutagen_mp3[id3Key] = attr(encoding=3, text=[newValue])
                 mutagen_mp3.save()

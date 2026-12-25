@@ -529,13 +529,22 @@ class ItemEditBox(DialogBox):
     def OnSave(self, event):
         # every track's changes written, then closed
         self.StashPage()
+        failed = []
         for itemIdx in [v for v in self.selectedItems if v in self.pending]:
-            self.WriteItem(itemIdx, self.pending.pop(itemIdx))
+            path = self.parent.parent.GetItemValueByColumnKey(itemIdx, 'path')
+            labels = self.WriteItem(itemIdx, self.pending.pop(itemIdx))
+            if labels:
+                failed.append(f'{os.path.basename(path)} ({", ".join(labels)})')
         self.parent.parent.List.DirectDraw()
+        if failed:
+            # one notice for all, the first few told by name
+            more = [f'and {len(failed) - 5} more'] if len(failed) > 5 else []
+            show_notice(self, 'Save', '\n'.join(['Not saved:'] + failed[:5] + more))
         self.EndModal(wx.ID_OK)
 
     def WriteItem(self, itemIdx, change):
-        # rename first, then tags and cover; the playing song paused meanwhile
+        # rename first, then tags and cover; the playing song paused meanwhile.
+        # the fields not saved are returned
         listbox = self.parent.parent
         playbox = listbox.parent.PlayBox
         path = listbox.GetItemValueByColumnKey(itemIdx, 'path')
@@ -547,6 +556,7 @@ class ItemEditBox(DialogBox):
         if playing:
             playbox.OnPause()
         renamed = None
+        failed = []
         for label in self.ItemEditPanel.labels:
             if label not in change['fields']:
                 continue
@@ -556,15 +566,21 @@ class ItemEditBox(DialogBox):
                 name = listbox.LimitFileName(value)
                 base = os.path.sep.join(path.split(os.path.sep)[:-1])
                 newPath = os.path.sep.join([base, name]) + os.path.splitext(path)[-1]
-                if newPath != path and listbox.RenameFileByItemIdx(itemIdx, newPath) is not False:
-                    renamed = newPath
+                if newPath != path:
+                    if listbox.RenameFileByItemIdx(itemIdx, newPath) is False:
+                        failed.append(label)
+                    else:
+                        renamed = newPath
             elif listbox.IsID3TAGColumnByColumnIdx(columnIdx):
                 if label == 'Tempo':
                     try:
                         value = f'{0.1 * round(float(value) * 10):05.1f}'
                     except Exception:
                         value = ''
-                listbox.RenameID3TAGByColumnItemIdx(columnIdx, itemIdx, value)
+                if value != listbox.GetItemValueByColumnKey(itemIdx, label.lower())\
+                        and listbox.RenameID3TAGByColumnItemIdx(
+                            columnIdx, itemIdx, value) is False:
+                    failed.append(label)
         if change['cover'] is not None:
             self.WriteCover(itemIdx, *change['cover'])
         self.KeepModified(itemIdx, before)
@@ -574,6 +590,7 @@ class ItemEditBox(DialogBox):
                 playbox.cue.mdx = playbox.GetMDX(renamed)
                 playbox.cue.item = MakeMusicFileItem(renamed, 0, ListBoxColumn())
             playbox.OnResume()
+        return failed
 
     def WriteCover(self, itemIdx, kind, data):
         # write or remove the cover in the tags, then reload list and player

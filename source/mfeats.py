@@ -538,7 +538,7 @@ def mfeats_single(path, queue=None, on_wave=None, settings=None):
     if save_tag:
         try:
             with tags_written(path):
-                mutagen_mp3 = mutagen.mp3.MP3(path)
+                mutagen_mp3 = open_mp3(path)
                 mutagen_mp3['TKEY'] = mutagen.id3.TKEY(encoding=3, text=[key])
                 mutagen_mp3['TBPM'] = mutagen.id3.TBPM(encoding=3, text=[tempo])
                 mutagen_mp3.save()
@@ -2907,6 +2907,17 @@ def read_next_legacy(legacy, most=LEGACY_BUNCH):
         return True
     finally:
         conn.close()
+
+
+# an ID3 tag put before another kind's header ruins the file
+ID3_TYPES = ('.mp2', '.mp3', '.mpg', '.mpeg')
+
+
+def open_mp3(path):
+    kind = os.path.splitext(path)[1].lower()
+    if kind not in ID3_TYPES:
+        raise ValueError(f'tags are not put in {kind.lstrip(".").upper()} files')
+    return mutagen.mp3.MP3(path)
 
 
 @contextlib.contextmanager
