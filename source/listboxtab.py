@@ -316,8 +316,12 @@ class ListBoxTabDnD(wx.FileDropTarget):
         if realpath in visited:
             return []
         visited.add(realpath)
-        retlist = glob.glob(os.path.join(filepath, pattern))
-        findlist = os.listdir(filepath)
+        retlist = glob.glob(os.path.join(glob.escape(filepath), pattern))
+        try:
+            findlist = os.listdir(filepath)
+        except OSError:
+            # closed to the user, as a drive's System Volume Information
+            return retlist
         for f in findlist:
             next = os.path.join(filepath, f)
             if os.path.isdir(next):
