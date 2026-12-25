@@ -1026,9 +1026,17 @@ def get_id3(filename, field_keys):
 
 
 def read_m3u(filename):
-    f = codecs.open(filename, 'rb', encoding=sys.getfilesystemencoding())
+    with open(filename, 'rb') as f:
+        data = f.read()
+    # utf-8, else the code page an older player saved it in
+    for encoding in ('utf-8-sig', 'cp949', 'mbcs', 'latin-1'):
+        try:
+            lines = data.decode(encoding).splitlines()
+            break
+        except UnicodeDecodeError:
+            continue
     paths = list()
-    for line in f.readlines():
+    for line in lines:
         if line.startswith('#EXTM3U'):
             continue
         if line.startswith('#EXTINF:'):
@@ -1040,7 +1048,6 @@ def read_m3u(filename):
         if '://' not in path:
             path = os.path.join(os.path.dirname(filename), path)
         paths.append(path)
-    f.close()
     return paths
 
 
