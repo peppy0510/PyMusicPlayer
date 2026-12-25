@@ -26,8 +26,8 @@ import wx
 
 from macroboxlib import InnerList
 from macroboxlib import MakeMusicFileItem
-from macroboxlib import SUPPORTED_PLAYLIST_TYPE
 from macroboxlib import SUPPORTED_AUDIO_TYPE
+from macroboxlib import SUPPORTED_PLAYLIST_TYPE
 from macroboxlib import SetPreference
 from operator import itemgetter
 from utilities import Struct
@@ -36,9 +36,9 @@ from utilities import Struct
 threadListLock = threading.Lock()
 
 
-
 # columns of pictures and marks: nothing to sort by
 UNSORTABLE_COLUMNS = ('status', 'cover', 'wave')
+
 
 class ListBoxListDnD(wx.FileDropTarget):
 
@@ -248,7 +248,8 @@ class ListBoxListDnD(wx.FileDropTarget):
                     for i, v in enumerate(self.parent.parent.innerList[selectedList].items[insertItemIdx:]):
                         v = list(v)
                         v[orderIdx] = v[orderIdx] + len(innerListSeg)
-                        self.parent.parent.innerList[selectedList].items[insertItemIdx + i] = tuple(v)
+                        self.parent.parent.innerList[selectedList].items[insertItemIdx +
+                                                                         i] = tuple(v)
                     self.parent.parent.innerList[selectedList].items\
                         = self.parent.parent.innerList[selectedList]\
                         .items[:insertItemIdx] + innerListSeg + self.parent.parent\

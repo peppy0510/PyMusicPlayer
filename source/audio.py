@@ -7,11 +7,11 @@ email: peppy0510@hotmail.com
 '''
 
 
+import addons
 import codecs
 import collections
 import ctypes
 import math
-import addons
 import mutagen
 import mutagen.id3
 import mutagen.mp3
@@ -23,8 +23,8 @@ import sys
 
 from PIL import Image
 from copy import deepcopy
-from pybass import pybassmix
 from numpy import where
+from pybass import pybassmix
 from scipy import signal
 from utilities import makemdx  # noqa
 
@@ -275,7 +275,8 @@ def get_waveform_sound_time(waveform, duration):
         tail = near - 1
     offset = get_waveform_steady_end(peaks, starts[head], loud, seconds)
     offset = get_waveform_leadin_end(peaks, offset, loud, seconds)
-    finish = len(peaks) - get_waveform_steady_end(peaks[::-1], len(peaks) - ends[tail], loud, seconds)
+    finish = len(peaks) - \
+        get_waveform_steady_end(peaks[::-1], len(peaks) - ends[tail], loud, seconds)
     if finish <= offset:
         offset, finish = starts[head], ends[tail]
     return (offset * seconds, min(finish * seconds, duration))
@@ -361,7 +362,8 @@ def get_waveform_columns(waveform, width, start, end, spread):
 
 def paint_waveform_columns(peaks, levels, shares, inside, width, height, ground, dim):
     reach = height * 0.5
-    talls = numpy.round(levels[:, None] * reach * numpy.minimum(shares / WAVEFORM_BAND_FULL_SHARE, 1))
+    talls = numpy.round(levels[:, None] * reach *
+                        numpy.minimum(shares / WAVEFORM_BAND_FULL_SHARE, 1))
     tallest = numpy.argmax(shares, axis=1)
     columns = numpy.arange(width)
     talls[columns, tallest] = numpy.where(inside, numpy.maximum(talls[columns, tallest], 1), 0)
@@ -831,7 +833,7 @@ def get_stream_level(hstream):
     frame_length = 44100 / 30  # 1024*16
     frame_raw = numpy.arange(frame_length, dtype=ctypes.c_short)
     get_channel_data(hstream, frame_raw.ctypes.
-                               data_as(ctypes.POINTER(ctypes.c_short)), frame_length * 2)
+                     data_as(ctypes.POINTER(ctypes.c_short)), frame_length * 2)
     frame_raw = numpy.int32(frame_raw)
     level = numpy.mean(numpy.power(frame_raw, 2))
     level = numpy.power(level, 0.5) / 32768 * 2
@@ -845,7 +847,7 @@ def get_stream_vectorscope(hstream, size):
     frame_length = int(44100 / 10)
     data = numpy.arange(frame_length, dtype=ctypes.c_short)
     get_channel_data(hstream, data.ctypes.
-                               data_as(ctypes.POINTER(ctypes.c_short)), frame_length * 2)
+                     data_as(ctypes.POINTER(ctypes.c_short)), frame_length * 2)
     if max(data) == 0:
         return
     dataL = numpy.array(data[0::2]) * 0.00001 * size
@@ -871,7 +873,7 @@ def get_stream_spectrum_vectorscope_repl(hstream, vs_size=90, channel=2, autogai
     fftpnt = int(round(freqmax * fftrex * 0.1))
     data = numpy.arange(frame_length, dtype=ctypes.c_short)
     get_channel_data(hstream, data.ctypes.
-                               data_as(ctypes.POINTER(ctypes.c_short)), frame_length)
+                     data_as(ctypes.POINTER(ctypes.c_short)), frame_length)
     if channel == 1:
         dataL, dataR = (data, data)
     elif channel == 2:
@@ -968,7 +970,7 @@ def get_stream_spectrum_vectorscope(hstream, vs_size=90, channel=2, autogain=1, 
     # zeros: the length below is in bytes, so only half is read
     data = numpy.zeros(frame_length, dtype=ctypes.c_short)
     get_channel_data(hstream, data.ctypes.
-                               data_as(ctypes.POINTER(ctypes.c_short)), frame_length)
+                     data_as(ctypes.POINTER(ctypes.c_short)), frame_length)
     if channel == 1:
         dataL, dataR = (data, data)
     elif channel == 2:

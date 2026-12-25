@@ -32,12 +32,11 @@ from coverbox import read_image
 from coverbox import show_notice
 from macroboxlib import Button
 from macroboxlib import ConfirmDialogBox
-from macroboxlib import DialogBox
-from macroboxlib import DialogPanel
 from macroboxlib import DIALOG_GAP
 from macroboxlib import DIALOG_PAD
 from macroboxlib import DIALOG_ROW
-from macroboxlib import make_check
+from macroboxlib import DialogBox
+from macroboxlib import DialogPanel
 from macroboxlib import GetPreference
 from macroboxlib import GetPreferences
 from macroboxlib import ListBoxColumn
@@ -45,6 +44,7 @@ from macroboxlib import MakeMusicFileItem
 from macroboxlib import SetPreference
 from macroboxlib import StaticText
 from macroboxlib import TextCtrl
+from macroboxlib import make_check
 
 
 class ItemEditPanel(DialogPanel):
@@ -1486,7 +1486,8 @@ class WebInfoBox(DialogBox):
         if not self or self.closing:
             return
         bitmap, size = self.MakeCover(data)
-        self.covers[url] = (bitmap, label or (format_picture_size(size) if size else 'Not an image'))
+        self.covers[url] = (bitmap, label or (
+            format_picture_size(size) if size else 'Not an image'))
         if size:
             self.datas[url] = data
         # one cover may be several releases'

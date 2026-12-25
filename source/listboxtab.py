@@ -14,25 +14,25 @@ import macroboxstyle
 import math
 import os
 import podcast
+import radio
 import stat
 import subprocess
 import sys
 import threading
 import time
-import radio
-import webbrowser
 import uikit
+import webbrowser
 import wx
 
 from listboxlib import FileOpenDialog
 from listboxlib import FileSaveDialog
 from listboxlib import ListBoxListDnD
 from listboxlib import ListControl
-from macroboxlib import DIALOG_PAD
 from macroboxlib import Button
 from macroboxlib import COLOR_STATUS_BG
 from macroboxlib import ComboBox
 from macroboxlib import ConfirmDialogBox
+from macroboxlib import DIALOG_PAD
 from macroboxlib import DialogBox
 from macroboxlib import DialogPanel
 from macroboxlib import FONT_ITEM_SIZE
@@ -1173,7 +1173,8 @@ class ListBoxTabList(RectBox):
             text = self.LimitTextLength(dc, name, rect.width - margin - self.ICON_ROOM)
             self.tips.Add(rect, name, text)
             th = dc.GetTextExtent(text)[1]
-            dc.DrawText(text, rect.x + self.ICON_X + self.ICON_ROOM, rect.y + (rect.height - th) // 2)
+            dc.DrawText(text, rect.x + self.ICON_X + self.ICON_ROOM,
+                        rect.y + (rect.height - th) // 2)
         # the rows adding a playlist, a root: dimmed, the + before them
         for row in self.rows:
             if row.kind != 'add' or row.rect.height <= 0:
@@ -2159,7 +2160,7 @@ class TabDeleteBox(ConfirmDialogBox):
         # two lines: the box's own text sizes to one
         self.Message.Hide()
         self.Text = wx.StaticText(self, label=f'Delete "{title}" ({int(count)} tracks)?\nThe files '
-                                              'stay where they are.',
+                                  'stay where they are.',
                                   style=wx.ALIGN_CENTER_HORIZONTAL | wx.ST_NO_AUTORESIZE)
         self.Text.SetForegroundColour(macroboxstyle.current().UI.TEXT)
         self.Text.SetFont(uikit.get_font(uikit.BODY))
