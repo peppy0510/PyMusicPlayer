@@ -2594,6 +2594,7 @@ class ListBoxSearch(RectBox):
         else:
             self.query_columnKey = label.lower()
         if text:
+            self.parent.ListBox.SetFilterOnAll()
             self.parent.ListBox.FilterItemsAll(self.query_columnKey, text)
 
     def ShowCategory(self):
@@ -3490,7 +3491,8 @@ class ListBoxPopupHeader(wx.Menu):
         for i, v in enumerate(listbox.GetColumns()):
             if v.private:
                 continue
-            item = self.AppendCheckItem(wx.ID_ANY, v.title)
+            # the picture's column has no title in the radio's and podcasts' tabs
+            item = self.AppendCheckItem(wx.ID_ANY, v.title or v.key)
             item.Check(v.show is True)
             self.Bind(wx.EVT_MENU, lambda e, i=i: self.OnShow(i, e.IsChecked()), item)
         self.AppendSeparator()

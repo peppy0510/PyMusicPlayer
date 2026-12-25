@@ -2270,7 +2270,7 @@ class MacroBoxMenuBar():
     def OnExportTracklist(self, event):
         # if self.IsTextEditTurnedOn(): return
         cwd = os.getcwd()
-        self.DialogBox = FileSaveDialog(self.MainPanel.ListTab)
+        self.DialogBox = FileSaveDialog(self.MainPanel.ListTab.TabList)
         self.DialogBox.ShowModal()
         os.chdir(cwd)  # only works with windows, linux
         savepath = self.DialogBox.GetPath()

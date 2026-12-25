@@ -1676,6 +1676,8 @@ class ListControl():
         self.reInitBuffer = True
 
     def SelectAndFocusItem(self, item, shift=None, align=None):
+        if self.GetItemsLength() == 0:
+            return
         if item < 0:
             item = 0
         if item >= self.GetItemsLength():
@@ -1695,6 +1697,8 @@ class ListControl():
         if item < 0:
             item = 0
         itemsLength = self.GetItemsLength()
+        if itemsLength == 0:
+            return
         if item >= itemsLength:
             item = itemsLength - 1
         shift = self.GetShiftedItem()

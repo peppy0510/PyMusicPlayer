@@ -3019,7 +3019,8 @@ class Dropdown(wx.Control):
         self.SetFocus()
         menu = wx.Menu()
         for k, choice in enumerate(self.choices):
-            item = menu.AppendCheckItem(wx.ID_ANY, choice)
+            # a menu's item needs a label: the empty choice a space
+            item = menu.AppendCheckItem(wx.ID_ANY, choice or ' ')
             item.Check(choice == self.value)
             self.Bind(wx.EVT_MENU, lambda e, k=k: self.Choose(k), item)
         uikit.mark_menu_checks(menu)
