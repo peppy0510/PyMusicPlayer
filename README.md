@@ -19,6 +19,7 @@
 * Copy Cover and Paste Cover on a row or the player's title put one song's cover in other songs, after asking.
 * Look Up finds tags and covers on Discogs and Last.fm, and identifies a song by its sound with AcoustID (fpcalc is fetched when the player starts). Keys of your own go in Preference > Web Services.
 * Internet radio: Favorites and Browse stations, from the radio-browser.info directory by top votes, genre or country. A station plays as a playlist row and shows the stream's title.
+* Podcasts: subscribe to shows from the Apple Podcasts directory, browsed by a country's top charts, a genre or a name. A show opens in the list as a folder; an episode plays while it downloads, and downloads are kept under a limit of 1, 2, 5 or 10 GB.
 * Check File Consistency finds moved or deleted files, and Check Analyzer Versions analyses again the songs an older version analysed.
 * Editable keyboard shortcuts, Always On Top, and a blue or red accent colour.
 * Opening an audio file while the player runs hands it to the running player.
