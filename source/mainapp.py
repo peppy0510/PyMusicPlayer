@@ -29,6 +29,7 @@ import threading
 import time
 import podcast
 import radio
+import rootcerts  # noqa # https on a Windows just installed
 import wx
 
 from dialogbox import UpdateCheckBox
