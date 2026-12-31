@@ -9,6 +9,7 @@ email: peppy0510@hotmail.com
 
 import audio
 import ctypes
+import http.client
 import os
 import pybass
 import radio
@@ -86,7 +87,7 @@ class EpisodeFile():
     def Run(self):
         try:
             self.Fetch()
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, http.client.HTTPException) as e:
             with self.cond:
                 self.error = f'{type(e).__name__} {e}'
                 self.cond.notify_all()
@@ -125,7 +126,13 @@ class EpisodeFile():
                     resp = self.Request(None)
                     self.Take(resp, 0, file, skip_known=True)
                 else:
-                    self.Take(self.Request(start * CHUNK), start, file)
+                    resp = self.Request(start * CHUNK)
+                    # a server that stopped honouring Range sends the file from 0
+                    if getattr(resp, 'status', 200) != 206:
+                        self.ranges = False
+                        self.Take(resp, 0, file, skip_known=True)
+                    else:
+                        self.Take(resp, start, file)
         if self.stopped:
             return
         with self.cond:
@@ -157,9 +164,7 @@ class EpisodeFile():
                         break
                     data += part
                 if len(data) < need:
-                    if data:
-                        raise OSError('the download broke off')
-                    return
+                    raise OSError('the download broke off')
                 with self.cond:
                     known = self.chunks[index]
                 if skip_known is False or known == 0:
@@ -195,7 +200,7 @@ class EpisodeFile():
 
     def ReadAt(self, file, offset, length):
         # waits for the bytes; b'' at the end or given up
-        if offset >= self.size:
+        if self.size is None or offset < 0 or offset >= self.size or length <= 0:
             return b''
         index = offset // CHUNK
         end = time.time() + READ_WAIT
@@ -223,7 +228,9 @@ class EpisodeFile():
 
     def Want(self, offset):
         with self.cond:
-            self.want = min(offset // CHUNK, len(self.chunks) - 1)
+            if not self.chunks:
+                return
+            self.want = max(0, min(offset // CHUNK, len(self.chunks) - 1))
             self.cond.notify_all()
 
 
@@ -280,6 +287,9 @@ class StreamReader():
         return len(data)
 
     def Seek(self, offset, user):
+        size = self.episode.size or 0
+        if offset < 0 or offset > size:
+            return False
         self.position = offset
         self.episode.Want(offset)
         return True

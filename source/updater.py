@@ -226,33 +226,41 @@ def download_installer(installer, on_progress, cancelled):
                 os.remove(os.path.join(folder, name))
             except OSError:
                 pass
-    path = os.path.join(folder, installer['name'])
+    path = os.path.join(folder, os.path.basename(installer['name']))
     partial = f'{path}.part'
     digest = hashlib.sha256()
     received = 0
     request = urllib.request.Request(installer['url'], headers={'User-Agent': APP_NAME})
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response, \
-                open(partial, 'wb') as file:
-            total = installer['size'] or int(response.headers.get('Content-Length') or 0)
-            while True:
-                if cancelled():
-                    raise UpdateError('Download cancelled')
-                chunk = response.read(CHUNK)
-                if not chunk:
-                    break
-                file.write(chunk)
-                digest.update(chunk)
-                received += len(chunk)
-                on_progress(received / total if total else 0.0)
-    except (OSError, http.client.HTTPException):
-        raise UpdateError('The download failed')
-    if installer['size'] and received != installer['size']:
-        raise UpdateError('The download was cut short')
-    algorithm, _, expected = installer['digest'].partition(':')
-    if algorithm == 'sha256' and expected.lower() != digest.hexdigest():
-        raise UpdateError('The download does not match the release')
-    os.replace(partial, path)
+        try:
+            with urllib.request.urlopen(request, timeout=TIMEOUT) as response, \
+                    open(partial, 'wb') as file:
+                header_len = response.headers.get('Content-Length') or ''
+                total = installer['size'] or (int(header_len) if header_len.isdigit() else 0)
+                while True:
+                    if cancelled():
+                        raise UpdateError('Download cancelled')
+                    chunk = response.read(CHUNK)
+                    if not chunk:
+                        break
+                    file.write(chunk)
+                    digest.update(chunk)
+                    received += len(chunk)
+                    on_progress(received / total if total else 0.0)
+        except (OSError, http.client.HTTPException):
+            raise UpdateError('The download failed')
+        if installer['size'] and received != installer['size']:
+            raise UpdateError('The download was cut short')
+        algorithm, _, expected = installer['digest'].partition(':')
+        if algorithm == 'sha256' and expected.lower() != digest.hexdigest():
+            raise UpdateError('The download does not match the release')
+        os.replace(partial, path)
+    except Exception:
+        try:
+            os.remove(partial)
+        except OSError:
+            pass
+        raise
     return path
 
 

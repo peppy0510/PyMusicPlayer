@@ -11,7 +11,9 @@ import ctypes
 import email.utils
 import episodecache
 import hashlib
+import http.client
 import json
+import math
 import mfeats
 import os
 import radio
@@ -128,6 +130,9 @@ def read_url(url, query=None, most=None):
         except urllib.error.HTTPError as e:
             if e.code < 500 or again is False:
                 raise
+        except urllib.error.URLError as e:
+            if not isinstance(e.reason, TimeoutError) or again is False:
+                raise
         except TimeoutError:
             if again is False:
                 raise
@@ -217,8 +222,17 @@ def get_categories():
     for k, v in top.items():
         categories += [(kk, f'{v.get("name")} / {vv.get("name")}')
                        for kk, vv in (v.get('subgenres') or {}).items() if vv.get('name')]
-    with open(path, 'w', encoding='utf-8') as file:
-        json.dump(dict(country=country, categories=categories), file, ensure_ascii=False)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f'{path}.tmp'
+    try:
+        with open(tmp, 'w', encoding='utf-8') as file:
+            json.dump(dict(country=country, categories=categories), file, ensure_ascii=False)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
     return categories
 
 
@@ -241,9 +255,13 @@ def get_duration_text(value):
         parts = [float(v) for v in str(value or '').strip().split(':')]
     except ValueError:
         return ''
-    seconds = 0
+    seconds = 0.0
     for part in parts:
+        if not math.isfinite(part) or part < 0:
+            return ''
         seconds = seconds * 60 + part
+    if not math.isfinite(seconds):
+        return ''
     seconds = int(seconds)
     if seconds <= 0:
         return ''
@@ -252,8 +270,9 @@ def get_duration_text(value):
 
 def get_published(text):
     try:
-        return email.utils.parsedate_to_datetime(text.strip()).timestamp()
-    except (AttributeError, TypeError, ValueError, IndexError):
+        ts = email.utils.parsedate_to_datetime(text.strip()).timestamp()
+        return ts if ts > 0 else 0
+    except (AttributeError, TypeError, ValueError, IndexError, OverflowError, OSError):
         return 0
 
 
@@ -495,7 +514,7 @@ def browse(mainpanel, label, work, query=None):
     def run():
         try:
             shows, error = work(), None
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, http.client.HTTPException) as e:
             shows, error = None, str(e)
         wx.CallAfter(browsed, mainpanel, label, shows, error)
 
